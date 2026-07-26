@@ -10,6 +10,32 @@ hardware tuning.
 
 ---
 
+---
+
+## Download the installable ISO
+
+The image lives on the [`iso`](../../tree/iso) branch, split into 21 chunks
+because GitHub rejects single files over 100 MB:
+
+```bash
+git clone --branch iso --single-branch https://github.com/xynatez/shellwood.git shellwood-iso
+cd shellwood-iso && ./join.sh
+```
+
+`join.sh` verifies every part, concatenates them and checks the reassembled
+image against its SHA-256 (`1874817823…dc3e8`, 2,072,248,320 bytes) before
+reporting success.
+
+The rendered validation report is [`VALIDATION-REPORT.html`](VALIDATION-REPORT.html);
+screenshots taken from the booted desktop are in [`docs/`](docs).
+
+| Layer | Result |
+|---|---|
+| ISO structure | 62 pass / 0 fail |
+| In-chroot self-test | 72 pass / 0 fail |
+| Live BIOS boot (QEMU) | **74 pass / 0 fail** |
+| Live UEFI boot (QEMU) | **74 pass / 0 fail** |
+
 ## Quick start
 
 ```bash
