@@ -1,0 +1,111 @@
+#!/usr/bin/env bash
+# =============================================================================
+#  shellwood-snap :: window snapping / tiling for XFCE
+# =============================================================================
+#  Implements the modern macOS-Sequoia / Windows-11 snapping grid on top of
+#  xfwm4. Reads _NET_WORKAREA so it always respects the top panel's strut and
+#  the Plank dock, instead of assuming the full screen is usable.
+#
+#  Usage: shellwood-snap <zone>
+#  Zones: left right top bottom maximize restore center
+#         top-left top-right bottom-left bottom-right
+#         third-left third-centre third-right two-thirds-left two-thirds-right
+#         next-display
+# =============================================================================
+set -uo pipefail
+
+ZONE="${1:-}"
+[ -z "$ZONE" ] && { echo "usage: shellwood-snap <zone>" >&2; exit 2; }
+
+for dep in xdotool wmctrl xprop; do
+  command -v "$dep" >/dev/null || { echo "shellwood-snap: missing $dep" >&2; exit 3; }
+done
+
+# ---------------------------------------------------------------- work area --
+# _NET_WORKAREA gives x,y,width,height already reduced by panel struts.
+read -r WA_X WA_Y WA_W WA_H < <(
+  xprop -root -notype _NET_WORKAREA 2>/dev/null \
+    | sed 's/.*= //' | tr -d ' ' | cut -d, -f1-4 | tr ',' ' '
+)
+# Fall back to full screen if the WM did not publish a work area.
+if [ -z "${WA_W:-}" ] || [ "${WA_W:-0}" -le 0 ]; then
+  eval "$(xdotool getdisplaygeometry --shell)"
+  WA_X=0; WA_Y=0; WA_W="$WIDTH"; WA_H="$HEIGHT"
+fi
+
+WIN="$(xdotool getactivewindow 2>/dev/null)" || { echo "no active window" >&2; exit 4; }
+
+# Reserve room for the Plank dock along the bottom when it is not already
+# accounted for by a strut (Plank in intelligent-hide mode sets no strut).
+DOCK_RESERVE=0
+if pgrep -x plank >/dev/null 2>&1; then
+  HIDE_MODE="$(sed -n 's/^HideMode=//p' "${HOME}/.config/plank/dock1/settings" 2>/dev/null)"
+  [ "${HIDE_MODE:-1}" != "0" ] && DOCK_RESERVE=8   # breathing room only
+fi
+USABLE_H=$(( WA_H - DOCK_RESERVE ))
+
+HALF_W=$(( WA_W / 2 ));      HALF_H=$(( USABLE_H / 2 ))
+THIRD_W=$(( WA_W / 3 ));     TWOTHIRD_W=$(( WA_W * 2 / 3 ))
+
+# --------------------------------------------------------------- apply ------
+unmaximize() {
+  wmctrl -i -r "$WIN" -b remove,maximized_vert,maximized_horz 2>/dev/null || true
+  wmctrl -i -r "$WIN" -b remove,fullscreen 2>/dev/null || true
+}
+
+# Remember the pre-snap geometry so `restore` can undo a snap.
+STATE_DIR="${XDG_RUNTIME_DIR:-/tmp}/shellwood-snap"; mkdir -p "$STATE_DIR"
+STATE_FILE="$STATE_DIR/$WIN"
+remember() {
+  [ -f "$STATE_FILE" ] && return 0
+  eval "$(xdotool getwindowgeometry --shell "$WIN")"
+  printf '%s %s %s %s\n' "$X" "$Y" "$WIDTH" "$HEIGHT" > "$STATE_FILE"
+}
+
+place() {  # place <x> <y> <w> <h>
+  remember
+  unmaximize
+  # gravity 0, then x,y,w,h
+  wmctrl -i -r "$WIN" -e "0,$1,$2,$3,$4"
+}
+
+case "$ZONE" in
+  left)            place "$WA_X"                      "$WA_Y"                  "$HALF_W"      "$USABLE_H" ;;
+  right)           place "$(( WA_X + HALF_W ))"       "$WA_Y"                  "$HALF_W"      "$USABLE_H" ;;
+  top)             place "$WA_X"                      "$WA_Y"                  "$WA_W"        "$HALF_H"   ;;
+  bottom)          place "$WA_X"                      "$(( WA_Y + HALF_H ))"   "$WA_W"        "$HALF_H"   ;;
+  top-left)        place "$WA_X"                      "$WA_Y"                  "$HALF_W"      "$HALF_H"   ;;
+  top-right)       place "$(( WA_X + HALF_W ))"       "$WA_Y"                  "$HALF_W"      "$HALF_H"   ;;
+  bottom-left)     place "$WA_X"                      "$(( WA_Y + HALF_H ))"   "$HALF_W"      "$HALF_H"   ;;
+  bottom-right)    place "$(( WA_X + HALF_W ))"       "$(( WA_Y + HALF_H ))"   "$HALF_W"      "$HALF_H"   ;;
+  third-left)      place "$WA_X"                      "$WA_Y"                  "$THIRD_W"     "$USABLE_H" ;;
+  third-centre|third-center)
+                   place "$(( WA_X + THIRD_W ))"      "$WA_Y"                  "$THIRD_W"     "$USABLE_H" ;;
+  third-right)     place "$(( WA_X + 2 * THIRD_W ))"  "$WA_Y"                  "$THIRD_W"     "$USABLE_H" ;;
+  two-thirds-left) place "$WA_X"                      "$WA_Y"                  "$TWOTHIRD_W"  "$USABLE_H" ;;
+  two-thirds-right)place "$(( WA_X + THIRD_W ))"      "$WA_Y"                  "$TWOTHIRD_W"  "$USABLE_H" ;;
+  center|centre)
+                   CW=$(( WA_W * 3 / 4 )); CH=$(( USABLE_H * 3 / 4 ))
+                   place "$(( WA_X + (WA_W - CW) / 2 ))" "$(( WA_Y + (USABLE_H - CH) / 2 ))" "$CW" "$CH" ;;
+  maximize)
+                   remember
+                   wmctrl -i -r "$WIN" -b add,maximized_vert,maximized_horz ;;
+  restore)
+                   if [ -f "$STATE_FILE" ]; then
+                     read -r rx ry rw rh < "$STATE_FILE"
+                     unmaximize
+                     wmctrl -i -r "$WIN" -e "0,$rx,$ry,$rw,$rh"
+                     rm -f "$STATE_FILE"
+                   else
+                     unmaximize
+                   fi ;;
+  next-display)
+                   # Move the window to the next monitor, keeping relative size
+                   remember; unmaximize
+                   xdotool windowmove --sync "$WIN" "$(( WA_X + WA_W ))" "$WA_Y" ;;
+  *) echo "shellwood-snap: unknown zone '$ZONE'" >&2; exit 2 ;;
+esac
+
+# Snapping a window clears the remembered geometry only on restore, so a
+# sequence of snaps still remembers the original floating size.
+exit 0

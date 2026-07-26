@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Plank Dock
+Comment=macOS-style dock at the bottom of the screen
+Exec=plank
+TryExec=plank
+Icon=plank
+Terminal=false
+X-GNOME-Autostart-enabled=true
+X-GNOME-Autostart-Delay=2
+OnlyShowIn=XFCE;

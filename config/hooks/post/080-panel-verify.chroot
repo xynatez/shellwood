@@ -1,0 +1,106 @@
+#!/bin/bash
+# =============================================================================
+#  hook 080-panel-verify :: prove the panel layout references real plugins
+# =============================================================================
+#  A hand-written xfce4-panel.xml is fragile: if it names a plugin that is not
+#  installed, xfce4-panel silently drops it -- and the global menu is exactly
+#  the kind of thing that would go missing without anyone noticing until the
+#  desktop is running.
+#
+#  This hook reads the plugins actually present on disk, checks the layout
+#  against them, and rewrites the layout to remove anything unavailable so the
+#  panel always comes up coherent.
+# =============================================================================
+set -uo pipefail
+PANEL=/etc/skel/.config/xfce4/xfconf/xfce-perchannel-xml/xfce4-panel.xml
+echo "[080-panel] verifying panel plugin references"
+
+[ -f "$PANEL" ] || { echo "[080-panel] no panel config, skipping"; exit 0; }
+
+# Every installed panel plugin registers a .desktop file here. The name used
+# in the XML is normally the file's basename, but some plugins (clipman, for
+# one) are shipped under a longer filename and declare their real module name
+# in X-XFCE-Module -- so both forms must be collected or a working plugin gets
+# pruned by mistake.
+mapfile -t AVAILABLE < <(
+  {
+    find /usr/share/xfce4/panel/plugins -name '*.desktop' -printf '%f\n' 2>/dev/null \
+      | sed 's/\.desktop$//'
+    grep -sh '^X-XFCE-Module=' /usr/share/xfce4/panel/plugins/*.desktop 2>/dev/null \
+      | cut -d= -f2
+  } | sed 's/[[:space:]]*$//' | sort -u
+)
+# Plugins built into xfce4-panel itself have no .desktop file.
+BUILTIN=(actions applicationsmenu clock directorymenu launcher pager separator
+         showdesktop systray tasklist windowmenu)
+AVAILABLE+=("${BUILTIN[@]}")
+
+echo "[080-panel] plugins available: ${AVAILABLE[*]}"
+
+is_available() {
+  local p="$1"
+  for a in "${AVAILABLE[@]}"; do [ "$a" = "$p" ] && return 0; done
+  return 1
+}
+
+# Extract the plugin name each plugin-N maps to.
+declare -A WANT
+while read -r id name; do
+  WANT["$id"]="$name"
+done < <(grep -oE '<property name="plugin-[0-9]+" type="string" value="[^"]+"' "$PANEL" \
+         | sed -E 's/.*plugin-([0-9]+)".*value="([^"]+)".*/\1 \2/')
+
+MISSING=()
+for id in "${!WANT[@]}"; do
+  if ! is_available "${WANT[$id]}"; then
+    MISSING+=("$id:${WANT[$id]}")
+  fi
+done
+
+if [ "${#MISSING[@]}" -eq 0 ]; then
+  echo "[080-panel] all referenced plugins are installed"
+else
+  echo "[080-panel] MISSING plugins: ${MISSING[*]} -- pruning from layout"
+  for entry in "${MISSING[@]}"; do
+    id="${entry%%:*}"
+    # Drop the id from the panel's plugin-ids array
+    sed -i "/<property name=\"plugin-ids\"/,/<\/property>/ { /<value type=\"int\" value=\"$id\"\/>/d }" "$PANEL"
+    # Drop the plugin definition block (single-line or multi-line form)
+    python3 - "$PANEL" "$id" <<'PY'
+import re, sys
+path, pid = sys.argv[1], sys.argv[2]
+s = open(path, encoding='utf-8').read()
+# multi-line block with children
+s = re.sub(r'\n\s*<property name="plugin-%s" type="string"[^>]*>.*?</property>' % pid,
+           '', s, flags=re.S)
+# self-closing single-line form
+s = re.sub(r'\n\s*<property name="plugin-%s" type="string"[^>]*/>' % pid, '', s)
+open(path, 'w', encoding='utf-8').write(s)
+PY
+  done
+fi
+
+# ---------------------------------------------------- global menu assertion --
+# This one matters enough to call out explicitly.
+if is_available appmenu; then
+  echo "[080-panel] GLOBAL MENU: xfce4-appmenu-plugin present"
+else
+  echo "[080-panel] GLOBAL MENU: appmenu plugin NOT present"
+fi
+for m in /usr/lib/x86_64-linux-gnu/gtk-3.0/modules/libappmenu-gtk-module.so \
+         /usr/lib/x86_64-linux-gnu/gtk-2.0/modules/libappmenu-gtk-module.so; do
+  [ -f "$m" ] && echo "[080-panel] appmenu GTK module: $m"
+done
+
+# ------------------------------------------------------- final well-formed --
+if python3 -c "import xml.etree.ElementTree as E,sys; E.parse(sys.argv[1])" "$PANEL"; then
+  echo "[080-panel] panel XML is well-formed"
+else
+  echo "[080-panel] !!! panel XML is malformed after edit"
+  exit 1
+fi
+
+# Report the final layout for the record
+grep -oE '<property name="plugin-[0-9]+" type="string" value="[^"]+"' "$PANEL" \
+  | sed -E 's/.*plugin-([0-9]+)".*value="([^"]+)".*/[080-panel]   \1 = \2/'
+exit 0

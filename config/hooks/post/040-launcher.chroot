@@ -1,0 +1,135 @@
+#!/bin/bash
+# =============================================================================
+#  hook 040-launcher :: install Ulauncher (Spotlight-style search)
+# =============================================================================
+#  Ulauncher is not packaged in Ubuntu 24.04. Upstream ships a debian/ tree,
+#  so the correct thing to do is build a real .deb from it rather than
+#  scattering files across /usr with `setup.py install`. A proper package
+#  means dependencies are checked and the user can remove it cleanly.
+#
+#  rofi (already installed, themed as Spotlight in 020-macos-ux) is the
+#  fallback, and shellwood-search dispatches to whichever is present -- so
+#  Super+Space works either way.
+# =============================================================================
+set -uo pipefail
+SRC=/tmp/assets/Ulauncher
+echo "[040-launcher] starting"
+
+ULAUNCHER_OK=0
+
+build_deb() {
+  [ -d "$SRC/debian" ] || return 1
+  echo "[040-launcher] installing build dependencies"
+  apt-get install -y --no-install-recommends \
+    build-essential debhelper dh-python python3-all python3-setuptools \
+    >/tmp/ulauncher-builddeps.log 2>&1 || return 1
+
+  cd "$SRC" || return 1
+
+  # Upstream's debian/ directory has control, rules, compat and copyright but
+  # NO changelog -- it is generated during their release process, so a build
+  # straight from a git checkout fails with "cannot open file debian/changelog".
+  # Synthesise one from the version in ulauncher/_version.py.
+  if [ ! -f debian/changelog ]; then
+    UPVER="$(sed -n 's/^version *= *"\(.*\)"/\1/p' ulauncher/_version.py 2>/dev/null | head -1)"
+    [ -z "$UPVER" ] && UPVER="6.0.0"
+    # Debian versions may not contain '-' in the upstream part; '~' also sorts
+    # a pre-release below the eventual final release, which is what we want.
+    DEBVER="$(printf '%s' "$UPVER" | tr '-' '~')-0shellwood1"
+    echo "[040-launcher] synthesising debian/changelog for $DEBVER"
+    cat > debian/changelog <<EOF
+ulauncher (${DEBVER}) noble; urgency=medium
+
+  * Package built from upstream source by the Shellwood-Research image build.
+  * Upstream ships no changelog in its git tree; this entry is generated.
+
+ -- Shellwood-Research Build <build@example.invalid>  $(date -R)
+EOF
+  fi
+  chmod +x debian/rules 2>/dev/null || true
+
+  echo "[040-launcher] building ulauncher .deb"
+  if dpkg-buildpackage -us -uc -b -d >/tmp/ulauncher-build.log 2>&1; then
+    DEB="$(ls -1 /tmp/assets/ulauncher_*.deb 2>/dev/null | head -1)"
+    [ -z "$DEB" ] && DEB="$(ls -1 /tmp/assets/*/ulauncher_*.deb 2>/dev/null | head -1)"
+    [ -z "$DEB" ] && DEB="$(find /tmp -maxdepth 3 -name 'ulauncher_*.deb' 2>/dev/null | head -1)"
+    if [ -n "$DEB" ]; then
+      echo "[040-launcher] installing $DEB"
+      apt-get install -y "$DEB" >>/tmp/ulauncher-build.log 2>&1 && return 0
+      dpkg -i "$DEB" >>/tmp/ulauncher-build.log 2>&1
+      apt-get -f install -y >>/tmp/ulauncher-build.log 2>&1 && return 0
+    fi
+    echo "[040-launcher] build produced no .deb"
+    return 1
+  fi
+  echo "[040-launcher] dpkg-buildpackage failed"
+  tail -25 /tmp/ulauncher-build.log 2>/dev/null | sed 's/^/[040-launcher]   /'
+  return 1
+}
+
+install_setuppy() {
+  cd "$SRC" || return 1
+  echo "[040-launcher] falling back to setup.py install"
+  python3 setup.py install --prefix=/usr --root=/ >>/tmp/ulauncher-setuppy.log 2>&1 || return 1
+  return 0
+}
+
+if build_deb; then
+  ULAUNCHER_OK=1
+elif install_setuppy; then
+  ULAUNCHER_OK=1
+fi
+
+# ------------------------------------------------------------ verification --
+if command -v ulauncher >/dev/null 2>&1; then
+  echo "[040-launcher] ulauncher binary: $(command -v ulauncher)"
+  # Import check: proves the Python package and its GI bindings resolve.
+  if python3 -c "import ulauncher; print('ulauncher', ulauncher.version)" 2>/dev/null; then
+    echo "[040-launcher] python module imports cleanly"
+  else
+    echo "[040-launcher] WARNING: ulauncher module does not import"
+    ULAUNCHER_OK=0
+  fi
+else
+  echo "[040-launcher] ulauncher NOT installed -- rofi will serve Super+Space"
+  ULAUNCHER_OK=0
+fi
+
+# --------------------------------------------- Ulauncher default preferences -
+if [ "$ULAUNCHER_OK" = "1" ]; then
+  mkdir -p /etc/skel/.config/ulauncher
+  cat > /etc/skel/.config/ulauncher/settings.json <<'EOF'
+{
+  "clear-previous-query": true,
+  "grab-mouse-pointer": false,
+  "hotkey-show-app": "<Super>space",
+  "render-on-screen": "screen-with-mouse",
+  "show-indicator-icon": true,
+  "show-recent-apps": "5",
+  "terminal-command": "xfce4-terminal -e %s",
+  "theme-name": "light",
+  "disable-desktop-filters": false,
+  "close-on-focus-out": true
+}
+EOF
+  echo "[040-launcher] ulauncher defaults written"
+fi
+
+# ------------------------------------------------ record what actually works -
+mkdir -p /var/lib/shellwood
+{
+  echo "ulauncher=$ULAUNCHER_OK"
+  echo "rofi=$(command -v rofi >/dev/null && echo 1 || echo 0)"
+  echo "appfinder=$(command -v xfce4-appfinder >/dev/null && echo 1 || echo 0)"
+} > /var/lib/shellwood/launcher.state
+cat /var/lib/shellwood/launcher.state | sed 's/^/[040-launcher] /'
+
+# The build toolchain is trimmed by hook 090-cleanup, deliberately in ONE
+# place and with an explicit package list.
+#
+# This hook used to call `apt-get autoremove --purge` here. Do not reinstate
+# it: autoremove reasons about the whole dependency graph and, in this image,
+# took xfce4-session and x11-xserver-utils with it -- producing an ISO whose
+# desktop could not start. Removing named packages is the only safe form.
+
+exit 0

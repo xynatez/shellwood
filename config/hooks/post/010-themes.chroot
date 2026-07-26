@@ -1,0 +1,152 @@
+#!/bin/bash
+# =============================================================================
+#  hook 010-themes :: install the WhiteSur GTK, icon and cursor themes
+# =============================================================================
+#  Sources were staged onto the host by build.sh stage_assets and rsynced to
+#  /tmp/assets. Building here rather than shipping a prebuilt tarball keeps
+#  the theme matched to the GTK version actually installed in the image.
+# =============================================================================
+set -uo pipefail
+A=/tmp/assets
+echo "[010-themes] starting"
+
+# -----------------------------------------------------------------------------
+#  WhiteSur's installer resolves the invoking user like this:
+#
+#     MY_USERNAME="${SUDO_USER:-$(logname 2>/dev/null || echo "${USER}")}"
+#     MY_HOME=$(getent passwd "${MY_USERNAME}" | cut -d: -f6)
+#
+#  Inside a chroot there is no login session, so `logname` fails; build.sh runs
+#  hooks under `env -i`, so ${USER} is empty too. MY_USERNAME then resolves to
+#  the empty string, `getent passwd ""` returns non-zero, and because the
+#  library sets `set -Eeo pipefail` the whole installer exits silently with
+#  status 0 -- no output, no theme, no error.
+#
+#  Exporting SUDO_USER/USER/HOME gives it a real user to resolve and the
+#  installer runs normally. This is the single reason the theme build fails in
+#  an automated image build, and it is worth the comment.
+# -----------------------------------------------------------------------------
+export SUDO_USER=root USER=root HOME=/root LOGNAME=root
+
+install_gtk_theme() {
+  # Idempotent: a re-run of the hook should not rebuild an installed theme.
+  if ls -d /usr/share/themes/WhiteSur-Light >/dev/null 2>&1; then
+    echo "[010-themes] WhiteSur GTK theme already installed"
+    return 0
+  fi
+  [ -d "$A/WhiteSur-gtk-theme" ] || { echo "[010-themes] GTK theme source missing"; return 1; }
+  cd "$A/WhiteSur-gtk-theme" || return 1
+  echo "[010-themes] building WhiteSur GTK theme (this takes a few minutes)"
+  # -c Light : light colour scheme, matching the macOS default
+  # -l       : also style the LightDM greeter
+  if ./install.sh -c Light -l >/tmp/whitesur-gtk.log 2>&1; then
+    return 0
+  fi
+  echo "[010-themes] full install failed, retrying minimal"
+  if ./install.sh -c Light >/tmp/whitesur-gtk.log 2>&1; then
+    return 0
+  fi
+  echo "[010-themes] GTK theme build FAILED (see /tmp/whitesur-gtk.log)"
+  tail -25 /tmp/whitesur-gtk.log
+  return 1
+}
+
+install_icon_theme() {
+  [ -d "$A/WhiteSur-icon-theme" ] || { echo "[010-themes] icon theme source missing"; return 1; }
+  cd "$A/WhiteSur-icon-theme" || return 1
+  echo "[010-themes] installing WhiteSur icon theme"
+  ./install.sh -a >/tmp/whitesur-icons.log 2>&1 \
+    || ./install.sh >/tmp/whitesur-icons.log 2>&1 \
+    || { echo "[010-themes] icon theme FAILED"; tail -15 /tmp/whitesur-icons.log; return 1; }
+  return 0
+}
+
+install_cursors() {
+  [ -d "$A/WhiteSur-cursors" ] || return 1
+  cd "$A/WhiteSur-cursors" || return 1
+  echo "[010-themes] installing WhiteSur cursors"
+  ./install.sh >/tmp/whitesur-cursors.log 2>&1 || return 1
+  return 0
+}
+
+GTK_OK=0; ICON_OK=0; CUR_OK=0
+install_gtk_theme  && GTK_OK=1
+install_icon_theme && ICON_OK=1
+install_cursors    && CUR_OK=1
+
+# ------------------------------------------------------------- verification --
+# Resolve what actually landed, and repair the xfconf defaults if the exact
+# variant name differs from what the config assumed. A desktop that boots to
+# an unstyled fallback is a worse failure than a slightly different variant.
+THEME_DIR=""
+for cand in /usr/share/themes/WhiteSur-Light /usr/share/themes/WhiteSur-light \
+            /usr/share/themes/WhiteSur; do
+  [ -d "$cand" ] && { THEME_DIR="$cand"; break; }
+done
+if [ -z "$THEME_DIR" ]; then
+  THEME_DIR="$(find /usr/share/themes -maxdepth 1 -name 'WhiteSur*' -type d | sort | head -1)"
+fi
+
+ICON_DIR=""
+for cand in /usr/share/icons/WhiteSur /usr/share/icons/WhiteSur-light; do
+  [ -d "$cand" ] && { ICON_DIR="$cand"; break; }
+done
+[ -z "$ICON_DIR" ] && ICON_DIR="$(find /usr/share/icons -maxdepth 1 -name 'WhiteSur*' -type d | sort | head -1)"
+
+THEME_NAME="$(basename "${THEME_DIR:-Greybird}")"
+ICON_NAME="$(basename "${ICON_DIR:-Papirus}")"
+CURSOR_NAME="WhiteSur-cursors"
+[ -d /usr/share/icons/WhiteSur-cursors ] || CURSOR_NAME="Adwaita"
+
+echo "[010-themes] resolved: theme=$THEME_NAME icons=$ICON_NAME cursors=$CURSOR_NAME"
+
+# Rewrite the skel configuration to whatever is genuinely installed.
+for f in /etc/skel/.config/xfce4/xfconf/xfce-perchannel-xml/xsettings.xml \
+         /etc/skel/.config/xfce4/xfconf/xfce-perchannel-xml/xfwm4.xml; do
+  [ -f "$f" ] || continue
+  sed -i "s|value=\"WhiteSur-Light\"|value=\"$THEME_NAME\"|g" "$f"
+  sed -i "s|\(<property name=\"IconThemeName\"[^>]*value=\"\)[^\"]*\"|\1$ICON_NAME\"|" "$f"
+  sed -i "s|\(<property name=\"CursorThemeName\"[^>]*value=\"\)[^\"]*\"|\1$CURSOR_NAME\"|" "$f"
+done
+if [ -f /etc/skel/.config/gtk-3.0/settings.ini ]; then
+  sed -i "s|^gtk-theme-name=.*|gtk-theme-name=$THEME_NAME|"       /etc/skel/.config/gtk-3.0/settings.ini
+  sed -i "s|^gtk-icon-theme-name=.*|gtk-icon-theme-name=$ICON_NAME|" /etc/skel/.config/gtk-3.0/settings.ini
+  sed -i "s|^gtk-cursor-theme-name=.*|gtk-cursor-theme-name=$CURSOR_NAME|" /etc/skel/.config/gtk-3.0/settings.ini
+fi
+
+# GTK2 applications (including some Wine helpers) read this file
+cat > /etc/skel/.gtkrc-2.0 <<EOF
+gtk-theme-name="$THEME_NAME"
+gtk-icon-theme-name="$ICON_NAME"
+gtk-font-name="Inter 10"
+gtk-cursor-theme-name="$CURSOR_NAME"
+gtk-cursor-theme-size=24
+EOF
+
+# System-wide default cursor
+if [ -d "/usr/share/icons/$CURSOR_NAME" ]; then
+  mkdir -p /usr/share/icons/default
+  printf '[Icon Theme]\nInherits=%s\n' "$CURSOR_NAME" > /usr/share/icons/default/index.theme
+fi
+
+# Greeter styling
+mkdir -p /etc/lightdm/lightdm-gtk-greeter.conf.d
+cat > /etc/lightdm/lightdm-gtk-greeter.conf.d/50-shellwood.conf <<EOF
+[greeter]
+theme-name = $THEME_NAME
+icon-theme-name = $ICON_NAME
+cursor-theme-name = $CURSOR_NAME
+font-name = Inter 11
+background = /usr/share/backgrounds/shellwood/shellwood-default.png
+user-background = false
+indicators = ~host;~spacer;~clock;~spacer;~session;~a11y;~power
+clock-format = %a %e %b  %H:%M
+position = 50%,center 45%,center
+EOF
+
+gtk-update-icon-cache -f /usr/share/icons/"$ICON_NAME" >/dev/null 2>&1 || true
+
+echo "[010-themes] gtk=$GTK_OK icons=$ICON_OK cursors=$CUR_OK"
+# A missing theme must not abort the build -- fallbacks are installed and the
+# validation suite reports the real outcome.
+exit 0

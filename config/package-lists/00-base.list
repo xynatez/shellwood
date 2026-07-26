@@ -1,0 +1,57 @@
+# Shellwood-Research :: 00 - Base system, kernel and live-boot layer
+# Kernel + firmware
+linux-image-generic
+linux-firmware
+# Live session machinery (Ubuntu's live-boot implementation)
+casper
+initramfs-tools
+# Init & core services
+systemd-sysv
+dbus-user-session
+policykit-1
+sudo
+locales
+tzdata
+keyboard-configuration
+console-setup
+# Filesystems & disk
+e2fsprogs
+dosfstools
+ntfs-3g
+exfatprogs
+udisks2
+gvfs
+gvfs-backends
+gvfs-fuse
+# Networking
+network-manager
+network-manager-gnome
+wireless-tools
+wpasupplicant
+iproute2
+iputils-ping
+dnsutils
+openssh-client
+# Base userland
+bash-completion
+nano
+less
+curl
+wget
+ca-certificates
+gnupg
+git
+htop
+pciutils
+usbutils
+lshw
+file
+unzip
+zip
+p7zip-full
+xz-utils
+rsync
+software-properties-common
+apt-transport-https
+plymouth
+plymouth-theme-spinner

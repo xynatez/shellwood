@@ -1,0 +1,29 @@
+#!/bin/bash
+# Pre-seed debconf so no package install can block on an interactive prompt.
+set -e
+echo "[pre/010-preseed] seeding debconf"
+
+debconf-set-selections <<'EOF'
+# Display manager -- lightdm, not gdm3
+lightdm         shared/default-x-display-manager        select  lightdm
+gdm3            shared/default-x-display-manager        select  lightdm
+# Console / keyboard
+console-setup   console-setup/ask_detect                boolean false
+console-setup   console-setup/charmap47                 select  UTF-8
+keyboard-configuration keyboard-configuration/layout    select  English (US)
+keyboard-configuration keyboard-configuration/variant   select  English (US)
+keyboard-configuration keyboard-configuration/modelcode string  pc105
+keyboard-configuration keyboard-configuration/xkb-keymap select us
+# Timezone
+tzdata          tzdata/Areas                            select  Etc
+tzdata          tzdata/Zones/Etc                        select  UTC
+# Wine binfmt: register the PE handler system-wide
+wine-binfmt     wine-binfmt/register                    boolean true
+# Do not phone home
+popularity-contest popularity-contest/participate       boolean false
+EOF
+
+# lightdm must be recorded as THE display manager before it is configured
+echo "/usr/sbin/lightdm" > /etc/X11/default-display-manager
+
+echo "[pre/010-preseed] done"

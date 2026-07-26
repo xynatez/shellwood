@@ -1,0 +1,53 @@
+# Shellwood-Research :: 30 - Windows executable compatibility
+# Wine 9.0 (Ubuntu noble). i386 multiarch is enabled by hook 010-multiarch so
+# that 32-bit Windows binaries run as well as 64-bit ones.
+wine
+wine64
+wine32:i386
+libwine
+libwine:i386
+fonts-wine
+# Kernel-level binfmt_misc registration: makes the kernel itself hand any
+# PE/COFF executable to Wine. This is what allows ./program.exe to run.
+wine-binfmt
+binfmt-support
+# Wine tooling
+winetricks
+zenity
+cabextract
+winbind
+# Headless X server. Used by the build to pre-create the Wine prefix, and by
+# the on-system self-test to run a Windows binary without a visible display.
+xvfb
+# Metric-compatible substitutes for the Microsoft core fonts.
+# The real corefonts package (ttf-mscorefonts-installer) downloads from
+# SourceForge at install time, which is not reachable from the build network,
+# and is licence-gated in any case. Liberation/Carlito/Caladea are metrically
+# identical to Arial/Times New Roman/Courier New/Calibri/Cambria, so Windows
+# applications lay out correctly. Hook 030-wine registers them as Wine font
+# substitutions; the first-run wizard offers the genuine article on request.
+fonts-liberation
+fonts-liberation2
+fonts-crosextra-carlito
+fonts-crosextra-caladea
+# Native GUI Wine prefix managers (work fully offline).
+# Bottles ships Flatpak-only upstream and is installed on first boot by
+# /usr/libexec/shellwood/first-boot-agent when the user has connectivity.
+q4wine
+playonlinux
+# 32-bit graphics/audio support for Wine
+libgl1:i386
+libglx-mesa0:i386
+libgl1-mesa-dri:i386
+libasound2t64:i386
+libpulse0:i386
+libfreetype6:i386
+libxcomposite1:i386
+libxinerama1:i386
+libgnutls30t64:i386
+libncurses6:i386
+libsdl2-2.0-0:i386
+libvulkan1
+libvulkan1:i386
+mesa-vulkan-drivers
+mesa-vulkan-drivers:i386

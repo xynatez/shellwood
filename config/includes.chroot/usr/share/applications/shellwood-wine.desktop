@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=Windows Application
+GenericName=Run a Windows program
+Comment=Open this Windows executable using Wine
+Exec=shellwood-exe %f
+TryExec=shellwood-exe
+Icon=wine
+Terminal=false
+NoDisplay=true
+StartupNotify=true
+Categories=System;Emulator;
+MimeType=application/x-ms-dos-executable;application/x-msdownload;application/vnd.microsoft.portable-executable;application/x-msi;application/x-ms-shortcut;application/x-bat;application/x-msdos-program;application/x-executable-windows;

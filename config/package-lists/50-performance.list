@@ -1,0 +1,18 @@
+# Shellwood-Research :: 50 - Performance and power tuning for older hardware
+# Power management
+tlp
+tlp-rdw
+# Compressed RAM swap -- the single biggest win on low-memory machines
+zram-tools
+# Keep the desktop alive under memory pressure instead of hard-locking
+earlyoom
+# Scheduling / thermal
+irqbalance
+thermald
+# Filesystem trim
+util-linux
+# Hardware detection used by the auto-tuner
+dmidecode
+hdparm
+smartmontools
+lm-sensors

@@ -1,0 +1,169 @@
+#!/bin/bash
+# =============================================================================
+#  hook 060-services :: enable units, session defaults, live-session setup
+# =============================================================================
+set -uo pipefail
+echo "[060-services] enabling services"
+
+en() { systemctl enable "$1" >/dev/null 2>&1 && echo "[060-services]   + $1" \
+       || echo "[060-services]   ! $1 (not enabled)"; }
+
+# ---- core desktop ----------------------------------------------------------
+en lightdm.service
+en NetworkManager.service
+en dbus.service
+
+# ---- Shellwood's own units -------------------------------------------------
+en shellwood-autotune.service
+en shellwood-firstboot.service
+en shellwood-boot-selftest.service
+
+# ---- performance / power ---------------------------------------------------
+# zram is enabled unconditionally; hw-autotune decides how large it should be.
+en zramswap.service
+en irqbalance.service
+en thermald.service
+# TLP is left DISABLED here on purpose: hw-autotune enables it only when the
+# machine actually has a battery, because on a desktop it only adds latency.
+systemctl disable tlp.service >/dev/null 2>&1 || true
+echo "[060-services]   - tlp.service (enabled at boot only on laptops)"
+
+# ---- gestures --------------------------------------------------------------
+# Ubuntu 24.04 ships Touchegg 1.1.1, which is a single per-session process --
+# there is no system daemon and no systemd unit (that is a 2.x thing). It is
+# started from /etc/skel/.config/autostart/touchegg.desktop instead.
+if [ -f /usr/lib/systemd/system/touchegg.service ]; then
+  en touchegg.service
+else
+  echo "[060-services]   - touchegg: 1.x, session-scoped (no systemd unit) -- autostart used"
+fi
+
+# ---- Windows executables ---------------------------------------------------
+en systemd-binfmt.service
+
+# ---- snapshots -------------------------------------------------------------
+en cron.service
+
+# ---- Wine/system font cache ------------------------------------------------
+fc-cache -f >/dev/null 2>&1 || true
+
+# ===========================================================================
+#  Live session configuration
+# ===========================================================================
+# casper creates the live user at boot. Make sure it lands in the groups a
+# desktop user needs, and that autologin is configured for lightdm.
+mkdir -p /etc/lightdm/lightdm.conf.d
+cat > /etc/lightdm/lightdm.conf.d/60-shellwood-live.conf <<'EOF'
+[Seat:*]
+autologin-user=shellwood
+autologin-user-timeout=0
+autologin-session=xfce
+user-session=xfce
+greeter-session=lightdm-gtk-greeter
+allow-guest=false
+EOF
+
+# casper adds the live user to these groups
+cat > /etc/casper.conf.d-groups <<'EOF'
+adm cdrom dip plugdev sudo audio video netdev lpadmin scanner bluetooth
+EOF
+
+# The live user must be able to run administrative tools without a password,
+# which is the normal contract for a live ISO.
+cat > /etc/sudoers.d/90-shellwood-live <<'EOF'
+shellwood ALL=(ALL) NOPASSWD: ALL
+EOF
+chmod 0440 /etc/sudoers.d/90-shellwood-live
+
+# Default session for every user
+rm -rf /etc/skel/.dmrc
+cat > /etc/skel/.dmrc <<'EOF'
+[Desktop]
+Session=xfce
+EOF
+
+# ---- Calamares installer branding -----------------------------------------
+if [ -d /etc/calamares ]; then
+  mkdir -p /etc/calamares/branding/shellwood
+  cat > /etc/calamares/branding/shellwood/branding.desc <<'EOF'
+---
+componentName: shellwood
+welcomeStyleCalamares: true
+strings:
+    productName:         Shellwood-Research
+    shortProductName:    Shellwood
+    version:             1.0
+    shortVersion:        1.0
+    versionedName:       Shellwood-Research 1.0 "Sequoia"
+    shortVersionedName:  Shellwood 1.0
+    bootloaderEntryName: Shellwood
+    productUrl:          https://example.invalid/shellwood
+    supportUrl:          https://example.invalid/shellwood/support
+images:
+    productLogo:         "logo.png"
+    productIcon:         "logo.png"
+    productWelcome:      "welcome.png"
+slideshow:               "show.qml"
+style:
+    sidebarBackground:    "#2E2056"
+    sidebarText:          "#FFFFFF"
+    sidebarTextSelect:    "#8A3E96"
+EOF
+  if command -v rsvg-convert >/dev/null 2>&1; then
+    rsvg-convert -w 200 -h 200 /usr/share/shellwood/logo/shellwood-logo.svg \
+      -o /etc/calamares/branding/shellwood/logo.png 2>/dev/null || true
+  elif command -v convert >/dev/null 2>&1; then
+    convert -background none -resize 200x200 /usr/share/shellwood/logo/shellwood-logo.svg \
+      /etc/calamares/branding/shellwood/logo.png 2>/dev/null || true
+  fi
+  cp /usr/share/backgrounds/shellwood/shellwood-lowres.png \
+     /etc/calamares/branding/shellwood/welcome.png 2>/dev/null || true
+  cat > /etc/calamares/branding/shellwood/show.qml <<'EOF'
+import QtQuick 2.0
+import calamares.slideshow 1.0
+Presentation { id: presentation
+    Slide { Text { anchors.centerIn: parent; font.pixelSize: 22
+        text: "Shellwood-Research\n\nA lightweight desktop that runs Windows programs." } } }
+EOF
+  sed -i 's|^\( *- \)default$|\1shellwood|' /etc/calamares/settings.conf 2>/dev/null || true
+  sed -i 's|^branding: .*|branding: shellwood|' /etc/calamares/settings.conf 2>/dev/null || true
+  echo "[060-services] calamares branding installed"
+
+  # Desktop launcher for the installer, shown only in the live session
+  cat > /usr/share/applications/shellwood-install.desktop <<'EOF'
+[Desktop Entry]
+Type=Application
+Name=Install Shellwood-Research
+GenericName=System Installer
+Comment=Install this system permanently to a disk
+Exec=pkexec calamares
+Icon=distributor-logo-shellwood
+Terminal=false
+Categories=System;
+Keywords=install;installer;setup;
+EOF
+  # calamares-settings-debian ships its own "Install Debian" launcher and
+  # desktop icon. Replace it so the live desktop is branded consistently
+  # rather than advertising the upstream distribution.
+  for f in /usr/share/applications/calamares-install-debian.desktop \
+           /usr/share/applications/calamares.desktop; do
+    [ -e "$f" ] && rm -f "$f"
+  done
+  mkdir -p /etc/skel/Desktop
+  cp /usr/share/applications/shellwood-install.desktop /etc/skel/Desktop/ 2>/dev/null || true
+  chmod +x /etc/skel/Desktop/shellwood-install.desktop 2>/dev/null || true
+  echo "[060-services] installer launcher rebranded"
+fi
+
+# ---- Flatpak ---------------------------------------------------------------
+# Adding the remote costs nothing offline and means the Software centre is
+# populated the moment the machine has a network.
+if command -v flatpak >/dev/null; then
+  flatpak remote-add --if-not-exists flathub \
+    https://dl.flathub.org/repo/flathub.flatpakrepo >/dev/null 2>&1 \
+    && echo "[060-services] flathub remote added" \
+    || echo "[060-services] flathub remote deferred to first boot (no network in build)"
+fi
+
+echo "[060-services] done"
+exit 0

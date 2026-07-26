@@ -1,0 +1,83 @@
+#!/usr/bin/env bash
+# =============================================================================
+#  shellwood-boot-selftest :: run the self-test at boot and report over serial
+# =============================================================================
+#  Only activates when the kernel command line contains `shellwood.selftest`.
+#  That keeps it completely inert for real users while giving an automated
+#  validation harness a way to get results out of a booted VM: it writes the
+#  full self-test output to /dev/ttyS0, framed by markers the host can grep.
+#
+#  Invoked twice:
+#    --system   early, from a systemd unit (offline checks; still useful if
+#               the desktop never comes up)
+#    --session  from XDG autostart once XFCE is running (graphical checks)
+# =============================================================================
+set -uo pipefail
+export PATH=/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+
+grep -qw 'shellwood.selftest' /proc/cmdline || exit 0
+PHASE="${1:---system}"
+SERIAL=/dev/ttyS0
+
+emit() {
+  if [ -w "$SERIAL" ]; then
+    cat >> "$SERIAL"
+  elif command -v sudo >/dev/null && sudo -n true 2>/dev/null; then
+    sudo tee -a "$SERIAL" >/dev/null
+  else
+    cat >> /var/log/shellwood-selftest-serial.log
+  fi
+}
+
+case "$PHASE" in
+  --system)
+    TAG=SYSTEM
+    # Give zram/binfmt/services a moment to settle after boot.
+    sleep 8
+    ;;
+  --session)
+    TAG=SESSION
+    # Wait for the desktop to actually finish coming up: panel, dock and the
+    # window manager all need to be running for the graphical checks to mean
+    # anything.
+    for _ in $(seq 1 60); do
+      if pgrep -x xfwm4 >/dev/null 2>&1 && pgrep -x xfce4-panel >/dev/null 2>&1; then
+        break
+      fi
+      sleep 2
+    done
+    sleep 12   # let the panel finish laying out and Plank appear
+    ;;
+esac
+
+{
+  echo ""
+  echo "@@@SHELLWOOD_SELFTEST_BEGIN_${TAG}@@@"
+  echo "phase=$PHASE user=$(id -un) display=${DISPLAY:-none} date=$(date -Is)"
+  echo "uptime=$(cut -d' ' -f1 /proc/uptime)s"
+} | emit
+
+OUT="$(SELFTEST_OUT=/var/log /usr/local/bin/shellwood-selftest 2>&1)"
+printf '%s\n' "$OUT" | emit
+
+{
+  if [ "$TAG" = "SESSION" ]; then
+    echo "--- runtime evidence ---"
+    echo "xfwm4:        $(pgrep -x xfwm4 >/dev/null && echo running || echo MISSING)"
+    echo "xfce4-panel:  $(pgrep -x xfce4-panel >/dev/null && echo running || echo MISSING)"
+    echo "plank:        $(pgrep -x plank >/dev/null && echo running || echo MISSING)"
+    echo "xfdesktop:    $(pgrep -x xfdesktop >/dev/null && echo running || echo MISSING)"
+    echo "ulauncher:    $(pgrep -f '[u]launcher' >/dev/null && echo running || echo 'not running')"
+    echo "touchegg:     $(pgrep -x touchegg >/dev/null && echo running || echo 'not running')"
+    echo "gtk-theme:    $(xfconf-query -c xsettings -p /Net/ThemeName 2>/dev/null || echo '?')"
+    echo "icon-theme:   $(xfconf-query -c xsettings -p /Net/IconThemeName 2>/dev/null || echo '?')"
+    echo "workarea:     $(xprop -root -notype _NET_WORKAREA 2>/dev/null | head -1)"
+    echo "screen:       $(xdotool getdisplaygeometry 2>/dev/null)"
+    echo "panel-window: $(xdotool search --class xfce4-panel 2>/dev/null | wc -l) window(s)"
+    echo "shell:        $(getent passwd "$(id -un)" | cut -d: -f7)"
+  fi
+  echo "@@@SHELLWOOD_SELFTEST_END_${TAG}@@@"
+  echo ""
+} | emit
+
+exit 0

@@ -1,0 +1,83 @@
+#!/bin/bash
+# =============================================================================
+#  hook 020-shell :: make ZSH the default shell for every user
+# =============================================================================
+set -euo pipefail
+echo "[020-shell] configuring ZSH"
+
+ZSH_BIN="$(command -v zsh)"
+[ -n "$ZSH_BIN" ] || { echo "[020-shell] zsh not installed"; exit 1; }
+
+grep -qxF "$ZSH_BIN" /etc/shells || echo "$ZSH_BIN" >> /etc/shells
+
+# 1. Default for accounts created later (adduser / casper's live user)
+if grep -q '^DSHELL=' /etc/adduser.conf; then
+  sed -i "s|^DSHELL=.*|DSHELL=$ZSH_BIN|" /etc/adduser.conf
+else
+  echo "DSHELL=$ZSH_BIN" >> /etc/adduser.conf
+fi
+# useradd's own default (used by some tooling, including Calamares)
+if [ -f /etc/default/useradd ]; then
+  if grep -q '^SHELL=' /etc/default/useradd; then
+    sed -i "s|^SHELL=.*|SHELL=$ZSH_BIN|" /etc/default/useradd
+  else
+    echo "SHELL=$ZSH_BIN" >> /etc/default/useradd
+  fi
+else
+  echo "SHELL=$ZSH_BIN" > /etc/default/useradd
+fi
+
+# 2. Existing accounts in the image (root, and any already present)
+chsh -s "$ZSH_BIN" root 2>/dev/null || sed -i "s|^root:\(.*\):[^:]*$|root:\1:$ZSH_BIN|" /etc/passwd
+while IFS=: read -r user _ uid _ _ home shell; do
+  [ "$uid" -ge 1000 ] 2>/dev/null || continue
+  [ "$uid" -ge 65534 ] && continue
+  chsh -s "$ZSH_BIN" "$user" 2>/dev/null || true
+done < /etc/passwd
+
+# 3. root gets the same configuration as users
+cp /etc/skel/.zshrc   /root/.zshrc   2>/dev/null || true
+cp /etc/skel/.zprofile /root/.zprofile 2>/dev/null || true
+
+# 4. System-wide zsh configuration, so even a shell started without a home
+#    directory behaves sensibly and the required aliases exist.
+mkdir -p /etc/zsh
+cat > /etc/zsh/zshenv <<'EOF'
+# Shellwood-Research :: system-wide zsh environment
+export SHELLWOOD=1
+EOF
+
+cat > /etc/zsh/zshrc <<'EOF'
+# Shellwood-Research :: system-wide interactive zsh configuration.
+# Guarantees the cross-OS aliases exist for every user, even one whose home
+# directory has no personal .zshrc.
+alias dir='ls'
+alias ipconfig='ip addr show'
+alias cls='clear'
+alias copy='cp -i'
+alias move='mv -i'
+alias del='rm -i'
+alias type='cat'
+alias tasklist='ps aux'
+alias tracert='traceroute'
+alias open='xdg-open'
+EOF
+
+# 5. bash users get the same muscle-memory aliases, for the rare case where a
+#    process spawns bash explicitly.
+cat > /etc/profile.d/shellwood-aliases.sh <<'EOF'
+# Shellwood-Research :: cross-OS aliases for bash/sh interactive shells
+case $- in *i*) ;; *) return ;; esac
+alias dir='ls'
+alias ipconfig='ip addr show'
+alias cls='clear'
+alias copy='cp -i'
+alias move='mv -i'
+alias del='rm -i'
+alias type='cat'
+alias tasklist='ps aux'
+alias open='xdg-open'
+EOF
+
+echo "[020-shell] default shell is now $ZSH_BIN"
+zsh -n /etc/skel/.zshrc && echo "[020-shell] /etc/skel/.zshrc parses cleanly"

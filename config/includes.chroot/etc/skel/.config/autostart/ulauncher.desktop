@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=Spotlight search daemon
+Comment=Background service for Super+Space search
+# Ulauncher 6 is DBus-activated, so this only pre-warms it; `ulauncher toggle`
+# would start it on demand anyway. `start` is the v6 spelling of --daemon.
+Exec=sh -c 'command -v ulauncher >/dev/null && exec ulauncher start'
+TryExec=/bin/sh
+Icon=system-search
+Terminal=false
+X-GNOME-Autostart-enabled=true
+X-GNOME-Autostart-Delay=6
+OnlyShowIn=XFCE;

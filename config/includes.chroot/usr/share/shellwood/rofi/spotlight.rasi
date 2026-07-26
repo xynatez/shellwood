@@ -1,0 +1,94 @@
+/* ==========================================================================
+   Shellwood-Research :: Spotlight-style rofi theme
+   A centred, translucent, rounded search field with results beneath it.
+   ========================================================================== */
+
+* {
+    font:  "Inter 13";
+    bg0:   #FFFFFFF2;
+    bg1:   #00000000;
+    bg2:   #0A84FFFF;
+    fg0:   #1D1D1FFF;
+    fg1:   #6E6E73FF;
+    fg2:   #FFFFFFFF;
+    border-colour: #00000018;
+    background-color: transparent;
+    text-color:       @fg0;
+}
+
+window {
+    location:         center;
+    anchor:           center;
+    width:            640px;
+    y-offset:         -80px;
+    border-radius:    14px;
+    border:           1px;
+    border-color:     @border-colour;
+    background-color: @bg0;
+    children:         [ mainbox ];
+}
+
+mainbox {
+    padding:  0px;
+    children: [ inputbar, message, listview ];
+}
+
+inputbar {
+    padding:          16px 18px;
+    spacing:          12px;
+    background-color: transparent;
+    children:         [ icon-search, entry ];
+}
+
+icon-search {
+    expand:           false;
+    filename:         "system-search-symbolic";
+    size:             20px;
+    vertical-align:   0.5;
+}
+
+entry {
+    font:                        "Inter 17";
+    placeholder:                 "Spotlight Search";
+    placeholder-color:           @fg1;
+    vertical-align:              0.5;
+    background-color:            transparent;
+}
+
+message {
+    padding:          0px 18px 10px 18px;
+    background-color: transparent;
+}
+
+listview {
+    lines:            8;
+    columns:          1;
+    scrollbar:        false;
+    fixed-height:     false;
+    padding:          6px 8px 10px 8px;
+    spacing:          2px;
+    background-color: transparent;
+    border:           1px 0px 0px 0px;
+    border-color:     @border-colour;
+}
+
+element {
+    padding:       9px 12px;
+    spacing:       12px;
+    border-radius: 8px;
+    children:      [ element-icon, element-text ];
+}
+
+element normal.normal   { background-color: transparent;  text-color: @fg0; }
+element alternate.normal{ background-color: transparent;  text-color: @fg0; }
+element selected.normal { background-color: @bg2;         text-color: @fg2; }
+
+element-icon {
+    size:           28px;
+    vertical-align: 0.5;
+}
+
+element-text {
+    vertical-align: 0.5;
+    text-color:     inherit;
+}

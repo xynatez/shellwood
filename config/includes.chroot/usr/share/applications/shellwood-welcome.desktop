@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Welcome to Shellwood
+Comment=First-run setup: drivers, Bottles, snapshots
+Exec=shellwood-welcome --force
+TryExec=shellwood-welcome
+Icon=distributor-logo-shellwood
+Terminal=false
+Categories=System;Settings;

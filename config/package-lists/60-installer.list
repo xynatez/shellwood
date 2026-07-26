@@ -1,0 +1,16 @@
+# Shellwood-Research :: 60 - System installer
+# Calamares gives the live ISO a graphical "Install Shellwood-Research"
+# path. Branding lives in includes.chroot/etc/calamares.
+calamares
+calamares-settings-debian
+squashfs-tools
+rsync
+cryptsetup
+lvm2
+os-prober
+grub-efi-amd64-signed
+shim-signed
+grub2-common
+grub-pc-bin
+grub-efi-amd64-bin
+efibootmgr

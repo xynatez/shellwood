@@ -1,0 +1,121 @@
+#!/usr/bin/env bash
+# =============================================================================
+#  shellwood first-boot-agent :: system-level first boot tasks
+# =============================================================================
+#  Runs as root, once, before the display manager. Handles everything that
+#  does not need a human: machine identity, snapshot scheduling, driver
+#  detection (detect only -- installation stays a user decision), and the
+#  binfmt registration sanity check.
+# =============================================================================
+set -uo pipefail
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+
+STATE=/var/lib/shellwood
+MARKER="$STATE/.first-boot-done"
+mkdir -p "$STATE"
+[ -f "$MARKER" ] && exit 0
+
+log() { printf '[first-boot] %s\n' "$*"; }
+
+IS_LIVE=0
+grep -qs 'boot=casper' /proc/cmdline && IS_LIVE=1
+
+# ------------------------------------------------- machine-id / ssh identity -
+if [ ! -s /etc/machine-id ]; then
+  systemd-machine-id-setup >/dev/null 2>&1 || true
+fi
+if [ "$IS_LIVE" = 0 ] && ! ls /etc/ssh/ssh_host_*_key >/dev/null 2>&1; then
+  dpkg-reconfigure -f noninteractive openssh-server >/dev/null 2>&1 || true
+fi
+
+# --------------------------------------------------------- driver detection -
+/usr/libexec/shellwood/driver-manager --detect > "$STATE/driver-report.txt" 2>&1 || true
+log "driver report written"
+
+# ------------------------------------------------------- Wine binfmt check --
+#  wine-binfmt registers the PE/COFF handler. Confirm it actually took, and
+#  re-register if the kernel did not pick it up (this happens when
+#  binfmt_misc was not mounted at package configuration time).
+if [ ! -e /proc/sys/fs/binfmt_misc/register ]; then
+  modprobe binfmt_misc 2>/dev/null || true
+  mount -t binfmt_misc none /proc/sys/fs/binfmt_misc 2>/dev/null || true
+fi
+if [ -e /proc/sys/fs/binfmt_misc/register ] && \
+   [ ! -e /proc/sys/fs/binfmt_misc/wine ]; then
+  if [ -x /usr/lib/binfmt.d/wine.conf ] || [ -f /usr/lib/binfmt.d/wine.conf ]; then
+    systemctl restart systemd-binfmt.service 2>/dev/null || true
+  fi
+  # Last resort: register by hand using the documented Wine magic.
+  if [ ! -e /proc/sys/fs/binfmt_misc/wine ] && command -v wine >/dev/null; then
+    printf ':wine:M::MZ::%s:\n' "$(command -v wine)" \
+      > /proc/sys/fs/binfmt_misc/register 2>/dev/null || true
+  fi
+fi
+[ -e /proc/sys/fs/binfmt_misc/wine ] && log "wine binfmt active" || log "wine binfmt NOT active"
+
+# --------------------------------------------------------------- Timeshift --
+#  Schedule automatic snapshots. Only meaningful on an installed system: a
+#  live session's root filesystem is a read-only squashfs.
+if [ "$IS_LIVE" = 0 ]; then
+  ROOT_UUID="$(findmnt -no UUID / 2>/dev/null || true)"
+  ROOT_FS="$(findmnt -no FSTYPE / 2>/dev/null || echo ext4)"
+  BACKEND=RSYNC
+  [ "$ROOT_FS" = "btrfs" ] && BACKEND=BTRFS
+
+  mkdir -p /etc/timeshift
+  cat > /etc/timeshift/timeshift.json <<EOF
+{
+  "backup_device_uuid" : "${ROOT_UUID}",
+  "parent_device_uuid" : "",
+  "do_first_run" : "false",
+  "btrfs_mode" : "$([ "$BACKEND" = BTRFS ] && echo true || echo false)",
+  "include_btrfs_home_for_backup" : "false",
+  "include_btrfs_home_for_restore" : "false",
+  "stop_cron_emails" : "true",
+  "schedule_monthly" : "false",
+  "schedule_weekly" : "true",
+  "schedule_daily" : "true",
+  "schedule_hourly" : "false",
+  "schedule_boot" : "true",
+  "count_monthly" : "2",
+  "count_weekly" : "3",
+  "count_daily" : "5",
+  "count_hourly" : "6",
+  "count_boot" : "5",
+  "snapshot_size" : "0",
+  "snapshot_count" : "0",
+  "date_format" : "%Y-%m-%d %H:%M:%S",
+  "exclude" : [
+    "/home/*/.cache/**",
+    "/home/*/.local/share/Trash/**",
+    "/home/*/.wine/drive_c/users/*/Temp/**",
+    "/var/cache/apt/archives/**",
+    "/var/tmp/**",
+    "+ /root/**"
+  ],
+  "exclude-apps" : []
+}
+EOF
+  systemctl enable cron.service >/dev/null 2>&1 || true
+  log "timeshift scheduled (backend=$BACKEND, daily+weekly+boot)"
+else
+  log "live session -- timeshift scheduling skipped"
+fi
+
+# ------------------------------------------------------------- Flatpak ------
+#  Add the Flathub remote so the Software centre is populated the moment the
+#  machine has a network. Adding a remote does not download anything.
+if command -v flatpak >/dev/null; then
+  flatpak remote-add --if-not-exists flathub \
+    https://dl.flathub.org/repo/flathub.flatpakrepo >/dev/null 2>&1 \
+    && log "flathub remote configured" \
+    || log "flathub remote could not be added (offline?)"
+fi
+
+# ------------------------------------------------------------ MIME / assoc --
+update-mime-database /usr/share/mime >/dev/null 2>&1 || true
+update-desktop-database /usr/share/applications >/dev/null 2>&1 || true
+
+touch "$MARKER"
+log "complete"
+exit 0

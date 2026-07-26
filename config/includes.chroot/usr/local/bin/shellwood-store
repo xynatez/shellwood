@@ -1,0 +1,349 @@
+#!/usr/bin/env python3
+# =============================================================================
+#  Shellwood Software  ::  curated application centre
+# =============================================================================
+#  A thin, fast front end over the curated cross-platform catalogue in
+#  /usr/share/shellwood/alternatives.json.
+#
+#  The point of this app is the thing a plain package manager cannot do:
+#  a user arriving from Windows or macOS types the name of the program they
+#  already know -- "Photoshop", "Outlook", "WinRAR" -- and gets a ranked set of
+#  Linux equivalents with one-click installation, rather than an empty result.
+#
+#  Anything outside the curated set is handed to GNOME Software, which carries
+#  the full Flatpak and APT catalogues.
+# =============================================================================
+import gi
+gi.require_version("Gtk", "3.0")
+from gi.repository import Gtk, Gdk, GLib, Pango
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+
+CATALOGUE = "/usr/share/shellwood/alternatives.json"
+
+MATCH_LABEL = {
+    "closest":   ("Closest match",  "#0A84FF"),
+    "strong":    ("Strong match",   "#30A46C"),
+    "alternative": ("Alternative",  "#8E8E93"),
+    "installed": ("Installed",      "#30A46C"),
+    "web":       ("Web app",        "#8E8E93"),
+    "pro":       ("Professional",   "#AF52DE"),
+}
+
+
+def load_catalogue():
+    try:
+        with open(CATALOGUE, "r", encoding="utf-8") as fh:
+            return json.load(fh).get("entries", [])
+    except Exception as exc:                      # noqa: BLE001
+        print(f"shellwood-store: cannot read catalogue: {exc}", file=sys.stderr)
+        return []
+
+
+def have(cmd):
+    return shutil.which(cmd) is not None
+
+
+def apt_installed(pkg):
+    try:
+        out = subprocess.run(["dpkg-query", "-W", "-f=${Status}", pkg],
+                             capture_output=True, text=True, timeout=5)
+        return "install ok installed" in out.stdout
+    except Exception:                             # noqa: BLE001
+        return False
+
+
+def flatpak_installed(app_id):
+    if not have("flatpak"):
+        return False
+    try:
+        out = subprocess.run(["flatpak", "info", app_id],
+                             capture_output=True, text=True, timeout=8)
+        return out.returncode == 0
+    except Exception:                             # noqa: BLE001
+        return False
+
+
+class StoreWindow(Gtk.Window):
+    def __init__(self):
+        super().__init__(title="Shellwood Software")
+        self.set_default_size(920, 660)
+        self.set_icon_name("system-software-install")
+        self.entries = load_catalogue()
+
+        outer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        self.add(outer)
+
+        # ---------------------------------------------------------- header --
+        header = Gtk.HeaderBar(show_close_button=True)
+        header.props.title = "Shellwood Software"
+        header.props.subtitle = "Find the Linux app that replaces the one you know"
+        self.set_titlebar(header)
+
+        gs_btn = Gtk.Button(label="Browse all…")
+        gs_btn.set_tooltip_text("Open the full Flatpak and APT catalogue")
+        gs_btn.connect("clicked", self.on_browse_all)
+        header.pack_end(gs_btn)
+
+        # ---------------------------------------------------------- search --
+        searchbox = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        searchbox.set_margin_top(14)
+        searchbox.set_margin_bottom(6)
+        searchbox.set_margin_start(16)
+        searchbox.set_margin_end(16)
+
+        self.search = Gtk.SearchEntry()
+        self.search.set_placeholder_text(
+            "Try “Photoshop”, “Microsoft Office”, “WinRAR”, “Time Machine”…")
+        self.search.connect("search-changed", self.on_search)
+        self.search.set_hexpand(True)
+        searchbox.pack_start(self.search, True, True, 0)
+        outer.pack_start(searchbox, False, False, 0)
+
+        # -------------------------------------------------------- category --
+        self.hint = Gtk.Label()
+        self.hint.set_markup(
+            "<span foreground='#6E6E73'>Type the name of a Windows or macOS "
+            "application to see its Linux equivalents.</span>")
+        self.hint.set_margin_bottom(6)
+        outer.pack_start(self.hint, False, False, 0)
+
+        # --------------------------------------------------------- results --
+        scroller = Gtk.ScrolledWindow()
+        scroller.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        self.results = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        self.results.set_margin_start(16)
+        self.results.set_margin_end(16)
+        self.results.set_margin_bottom(16)
+        scroller.add(self.results)
+        outer.pack_start(scroller, True, True, 0)
+
+        # ---------------------------------------------------------- status --
+        self.status = Gtk.Label(xalign=0.0)
+        self.status.set_margin_start(16)
+        self.status.set_margin_end(16)
+        self.status.set_margin_bottom(8)
+        outer.pack_start(self.status, False, False, 0)
+
+        self.render(self.entries[:6], featured=True)
+
+    # ------------------------------------------------------------- search --
+    def on_search(self, entry):
+        q = entry.get_text().strip().lower()
+        if not q:
+            self.hint.set_markup(
+                "<span foreground='#6E6E73'>Type the name of a Windows or macOS "
+                "application to see its Linux equivalents.</span>")
+            self.render(self.entries[:6], featured=True)
+            return
+
+        scored = []
+        for e in self.entries:
+            hay = " ".join(e.get("query", [])) + " " + e.get("origin", "").lower() \
+                  + " " + e.get("category", "").lower()
+            hay = hay.lower()
+            score = 0
+            for token in e.get("query", []):
+                if q == token:
+                    score = max(score, 100)
+                elif token.startswith(q):
+                    score = max(score, 80)
+                elif q in token:
+                    score = max(score, 60)
+            if q in e.get("origin", "").lower():
+                score = max(score, 70)
+            if score == 0 and q in hay:
+                score = 30
+            # also match the names of the alternatives themselves
+            for alt in e.get("alternatives", []):
+                if q in alt.get("name", "").lower():
+                    score = max(score, 65)
+            if score:
+                scored.append((score, e))
+
+        scored.sort(key=lambda t: -t[0])
+        found = [e for _, e in scored]
+
+        if found:
+            self.hint.set_markup(
+                f"<span foreground='#6E6E73'>{len(found)} curated result"
+                f"{'s' if len(found) != 1 else ''} for </span>"
+                f"<b>{GLib.markup_escape_text(entry.get_text().strip())}</b>")
+        else:
+            self.hint.set_markup(
+                "<span foreground='#6E6E73'>Nothing in the curated set — "
+                "try <b>Browse all…</b> for the full catalogue.</span>")
+        self.render(found)
+
+    # ------------------------------------------------------------- render --
+    def render(self, entries, featured=False):
+        for child in self.results.get_children():
+            self.results.remove(child)
+
+        if featured and entries:
+            lbl = Gtk.Label(xalign=0.0)
+            lbl.set_markup("<b>Popular replacements</b>")
+            lbl.set_margin_top(4)
+            self.results.pack_start(lbl, False, False, 0)
+
+        for e in entries:
+            self.results.pack_start(self.build_card(e), False, False, 0)
+        self.results.show_all()
+
+    def build_card(self, entry):
+        frame = Gtk.Frame()
+        frame.set_shadow_type(Gtk.ShadowType.IN)
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        box.set_margin_top(12); box.set_margin_bottom(12)
+        box.set_margin_start(14); box.set_margin_end(14)
+        frame.add(box)
+
+        title = Gtk.Label(xalign=0.0)
+        title.set_markup(
+            f"<span size='large'><b>{GLib.markup_escape_text(entry.get('origin',''))}"
+            f"</b></span>  <span foreground='#8E8E93' size='small'>"
+            f"{GLib.markup_escape_text(entry.get('platform',''))} · "
+            f"{GLib.markup_escape_text(entry.get('category',''))}</span>")
+        box.pack_start(title, False, False, 0)
+
+        for alt in entry.get("alternatives", []):
+            box.pack_start(self.build_alt_row(alt), False, False, 0)
+        return frame
+
+    def build_alt_row(self, alt):
+        row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        row.set_margin_top(4)
+
+        text = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1)
+        text.set_hexpand(True)
+
+        badge, colour = MATCH_LABEL.get(alt.get("match", "alternative"),
+                                        ("Alternative", "#8E8E93"))
+        name = Gtk.Label(xalign=0.0)
+        name.set_markup(
+            f"<b>{GLib.markup_escape_text(alt.get('name',''))}</b>  "
+            f"<span size='x-small' foreground='{colour}'>{badge}</span>")
+        text.pack_start(name, False, False, 0)
+
+        summary = Gtk.Label(xalign=0.0, wrap=True)
+        summary.set_line_wrap_mode(Pango.WrapMode.WORD_CHAR)
+        summary.set_markup(
+            f"<span size='small' foreground='#6E6E73'>"
+            f"{GLib.markup_escape_text(alt.get('summary',''))}</span>")
+        text.pack_start(summary, False, False, 0)
+
+        # delivery hint
+        via = []
+        if alt.get("flatpak"): via.append(f"Flatpak · {alt['flatpak']}")
+        if alt.get("apt"):     via.append(f"APT · {alt['apt']}")
+        if alt.get("web"):     via.append("Web")
+        if via:
+            v = Gtk.Label(xalign=0.0)
+            v.set_markup(f"<span size='x-small' foreground='#B0B0B5'>"
+                         f"{GLib.markup_escape_text('   ·   '.join(via))}</span>")
+            text.pack_start(v, False, False, 0)
+
+        row.pack_start(text, True, True, 0)
+        row.pack_end(self.build_action(alt), False, False, 0)
+        return row
+
+    def build_action(self, alt):
+        installed = (alt.get("match") == "installed"
+                     or (alt.get("apt") and apt_installed(alt["apt"]))
+                     or (alt.get("flatpak") and flatpak_installed(alt["flatpak"])))
+        if installed:
+            btn = Gtk.Button(label="Open")
+            btn.connect("clicked", self.on_open, alt)
+            btn.get_style_context().add_class("suggested-action")
+            return btn
+        if alt.get("web") and not alt.get("flatpak") and not alt.get("apt"):
+            btn = Gtk.Button(label="Visit")
+            btn.connect("clicked", lambda _b: self.spawn(["xdg-open", alt["web"]]))
+            return btn
+        btn = Gtk.Button(label="Install")
+        btn.get_style_context().add_class("suggested-action")
+        btn.connect("clicked", self.on_install, alt)
+        return btn
+
+    # ------------------------------------------------------------ actions --
+    def on_open(self, _btn, alt):
+        if alt.get("apt"):
+            for candidate in (alt["apt"], alt["apt"].split("-")[0]):
+                if have(candidate):
+                    self.spawn([candidate]); return
+        if alt.get("flatpak") and have("flatpak"):
+            self.spawn(["flatpak", "run", alt["flatpak"]]); return
+        if alt.get("web"):
+            self.spawn(["xdg-open", alt["web"]]); return
+        self.set_status(f"Could not work out how to launch {alt.get('name')}.")
+
+    def on_install(self, _btn, alt):
+        # Prefer Flatpak: sandboxed, newer, and does not touch the base system.
+        if alt.get("flatpak") and have("flatpak"):
+            cmd = ["flatpak", "install", "-y", "flathub", alt["flatpak"]]
+            self.run_in_terminal(cmd, f"Installing {alt['name']} (Flatpak)")
+            return
+        if alt.get("apt"):
+            self.run_in_terminal(["pkexec", "apt-get", "install", "-y", alt["apt"]],
+                                 f"Installing {alt['name']} (APT)")
+            return
+        if alt.get("web"):
+            self.spawn(["xdg-open", alt["web"]])
+            return
+        self.set_status(f"No installation route is defined for {alt.get('name')}.")
+
+    def on_browse_all(self, _btn):
+        if have("gnome-software"):
+            self.spawn(["gnome-software"])
+        else:
+            self.set_status("GNOME Software is not installed.")
+
+    # ----------------------------------------------------------- plumbing --
+    def run_in_terminal(self, cmd, title):
+        term = None
+        for candidate in ("xfce4-terminal", "x-terminal-emulator", "xterm"):
+            if have(candidate):
+                term = candidate
+                break
+        if term is None:
+            self.spawn(cmd)
+            self.set_status(f"{title} — running in the background.")
+            return
+        inner = " ".join(f"'{c}'" for c in cmd)
+        if term == "xfce4-terminal":
+            argv = [term, "--title", title, "--hold", "-e",
+                    f"bash -lc \"{inner}\""]
+        else:
+            argv = [term, "-T", title, "-e", "bash", "-lc", inner]
+        self.spawn(argv)
+        self.set_status(f"{title} — see the terminal window.")
+
+    def spawn(self, argv):
+        try:
+            subprocess.Popen(argv, start_new_session=True,
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except Exception as exc:                  # noqa: BLE001
+            self.set_status(f"Failed: {exc}")
+
+    def set_status(self, text):
+        self.status.set_markup(
+            f"<span size='small' foreground='#6E6E73'>"
+            f"{GLib.markup_escape_text(text)}</span>")
+
+
+def main():
+    # Allow `shellwood-store <query>` so the launcher can pass a search straight in
+    win = StoreWindow()
+    win.connect("destroy", Gtk.main_quit)
+    if len(sys.argv) > 1:
+        win.search.set_text(" ".join(sys.argv[1:]))
+    win.show_all()
+    Gtk.main()
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Touchegg gestures
+Comment=macOS-style multi-touch trackpad gestures
+Exec=touchegg
+TryExec=touchegg
+Icon=input-touchpad
+Terminal=false
+X-GNOME-Autostart-enabled=true
+X-GNOME-Autostart-Delay=5
+OnlyShowIn=XFCE;

@@ -1,0 +1,7 @@
+build/
+out/
+assets/
+logs/
+*.iso
+*.pyc
+__pycache__/

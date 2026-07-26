@@ -1,0 +1,62 @@
+#!/bin/bash
+# =============================================================================
+#  hook 090-cleanup :: shrink the image and run the in-chroot self-test
+# =============================================================================
+set -uo pipefail
+echo "[090-cleanup] trimming image"
+
+BEFORE="$(du -sx --block-size=1M / 2>/dev/null | cut -f1)"
+
+# ---- build-only packages ----------------------------------------------------
+# Theme compilation and the ulauncher .deb build pulled in a toolchain that has
+# no purpose at runtime.
+#
+# CAREFULLY note what is NOT done here: no `--auto-remove`, and no bare
+# `apt-get autoremove --purge`. An earlier revision used both and silently took
+# xfce4-session and x11-xserver-utils out of the image along with the compiler,
+# producing an ISO that installed a desktop it could not start. Purging an
+# explicit, closed list is slower to maintain and much harder to get wrong.
+# libc6-dev and linux-libc-dev are deliberately left alone: they are small, and
+# removing them is what makes the dependency solver start cascading.
+for p in sassc libglib2.0-dev-bin build-essential dpkg-dev debhelper dh-python \
+         g++ g++-13 gcc-13 cpp-13 fakeroot; do
+  # Log what each purge actually takes with it. Sending this to /dev/null is
+  # how a cascading removal went unnoticed once already.
+  removed="$(apt-get purge -y "$p" 2>/dev/null | grep -oE '^Removing [a-z0-9.+:-]+' | sed 's/Removing //' | tr '\n' ' ')"
+  [ -n "$removed" ] && echo "[090-cleanup] purge $p -> $removed"
+done
+
+# ---- caches -----------------------------------------------------------------
+apt-get clean
+rm -rf /var/lib/apt/lists/*
+rm -rf /var/cache/apt/archives/*.deb /var/cache/apt/*.bin
+rm -rf /tmp/assets /tmp/*.log /tmp/*.deb /tmp/exesrc
+rm -rf /root/.cache /root/.cargo /root/.npm
+rm -rf /usr/share/doc/* /usr/share/man/* /usr/share/info/*
+rm -rf /usr/share/locale/*/LC_MESSAGES/*.mo 2>/dev/null || true
+# Keep English locales
+find /usr/share/locale -mindepth 1 -maxdepth 1 -type d ! -name 'en*' -exec rm -rf {} + 2>/dev/null || true
+
+# Old kernels (should be none, but be certain we ship exactly one)
+KEEP="$(ls -1 /lib/modules | sort -V | tail -1)"
+for k in /lib/modules/*; do
+  [ "$(basename "$k")" = "$KEEP" ] || rm -rf "$k"
+done
+echo "[090-cleanup] kernel kept: $KEEP"
+
+# ---- rebuild caches we still need ------------------------------------------
+update-mime-database /usr/share/mime >/dev/null 2>&1 || true
+update-desktop-database /usr/share/applications >/dev/null 2>&1 || true
+gtk-update-icon-cache -f /usr/share/icons/hicolor >/dev/null 2>&1 || true
+fc-cache -fs >/dev/null 2>&1 || true
+ldconfig
+
+AFTER="$(du -sx --block-size=1M / 2>/dev/null | cut -f1)"
+echo "[090-cleanup] rootfs ${BEFORE}MB -> ${AFTER}MB"
+
+chmod +x /usr/local/bin/shellwood-selftest 2>/dev/null || true
+# NOTE: the in-chroot self-test deliberately does NOT run here. It runs from
+# build.sh's finalize stage, *after* verify_manifest has had a chance to repair
+# anything the purges above disturbed -- otherwise the report describes an
+# intermediate state rather than the image that actually ships.
+exit 0

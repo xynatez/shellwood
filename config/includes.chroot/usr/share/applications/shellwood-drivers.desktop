@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Additional Drivers
+GenericName=Driver Manager
+Comment=Detect and install proprietary graphics and Wi-Fi drivers
+Exec=/usr/libexec/shellwood/driver-manager --gui
+TryExec=/usr/libexec/shellwood/driver-manager
+Icon=cpu
+Terminal=false
+Categories=System;Settings;HardwareSettings;
+Keywords=driver;nvidia;gpu;wifi;firmware;hardware;

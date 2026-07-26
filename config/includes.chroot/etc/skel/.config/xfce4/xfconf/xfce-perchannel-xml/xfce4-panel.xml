@@ -1,0 +1,164 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Shellwood-Research :: panel layout
+
+  A single slim TOP panel that behaves like the macOS menu bar:
+    [ menu ] [ GLOBAL MENU ................ ] [ tray  audio  clock  session ]
+
+  The bottom of the screen is deliberately left empty: Plank owns it.
+  Plugin ids are validated at build time by hooks/post/080-panel-verify.chroot,
+  which rewrites this file if any plugin is not actually installed.
+-->
+<channel name="xfce4-panel" version="1.0">
+  <property name="configver" type="int" value="2"/>
+
+  <property name="panels" type="array">
+    <value type="int" value="1"/>
+
+    <property name="dark-mode" type="bool" value="false"/>
+
+    <property name="panel-1" type="empty">
+      <!-- p=6 : snapped to the TOP edge, full width -->
+      <property name="position"          type="string" value="p=6;x=0;y=0"/>
+      <property name="position-locked"   type="bool"   value="true"/>
+      <property name="length"            type="uint"   value="100"/>
+      <property name="length-adjust"     type="bool"   value="true"/>
+      <property name="size"              type="uint"   value="28"/>
+      <property name="icon-size"         type="uint"   value="16"/>
+      <property name="nrows"             type="uint"   value="1"/>
+      <property name="mode"              type="uint"   value="0"/>
+      <property name="autohide-behavior" type="uint"   value="0"/>
+      <property name="span-monitors"     type="bool"   value="false"/>
+      <property name="enter-opacity"     type="uint"   value="100"/>
+      <property name="leave-opacity"     type="uint"   value="100"/>
+      <property name="background-style"  type="uint"   value="0"/>
+      <property name="disable-struts"    type="bool"   value="false"/>
+      <property name="plugin-ids" type="array">
+        <value type="int" value="1"/>
+        <value type="int" value="2"/>
+        <value type="int" value="3"/>
+        <value type="int" value="4"/>
+        <value type="int" value="5"/>
+        <value type="int" value="6"/>
+        <value type="int" value="7"/>
+        <value type="int" value="8"/>
+        <value type="int" value="9"/>
+      </property>
+    </property>
+  </property>
+
+  <property name="plugins" type="empty">
+
+    <!-- 1. Application menu, styled as the leading "" menu -->
+    <property name="plugin-1" type="string" value="whiskermenu">
+      <property name="button-title"        type="string" value="Shellwood"/>
+      <property name="button-icon"         type="string" value="distributor-logo-shellwood"/>
+      <property name="show-button-title"   type="bool"   value="false"/>
+      <property name="show-button-icon"    type="bool"   value="true"/>
+      <property name="launcher-show-name"  type="bool"   value="true"/>
+      <property name="launcher-show-description" type="bool" value="true"/>
+      <property name="item-icon-size"      type="uint"   value="2"/>
+      <property name="category-icon-size"  type="uint"   value="1"/>
+      <property name="load-hierarchy"      type="bool"   value="false"/>
+      <property name="recent-items-max"    type="uint"   value="10"/>
+      <property name="favorites-in-recent" type="bool"   value="true"/>
+      <property name="position-search-alternate" type="bool" value="true"/>
+      <property name="position-commands-alternate" type="bool" value="false"/>
+      <property name="position-categories-alternate" type="bool" value="false"/>
+      <property name="stay-on-focus-out"   type="bool"   value="false"/>
+      <property name="confirm-session-command" type="bool" value="true"/>
+      <property name="menu-width"          type="int"    value="500"/>
+      <property name="menu-height"         type="int"    value="550"/>
+      <property name="menu-opacity"        type="int"    value="100"/>
+      <property name="command-settings"    type="string" value="xfce4-settings-manager"/>
+      <property name="command-lockscreen"  type="string" value="light-locker-command -l"/>
+      <property name="command-switchuser"  type="string" value="dm-tool switch-to-greeter"/>
+      <property name="command-logout"      type="string" value="xfce4-session-logout"/>
+      <property name="command-menueditor"  type="string" value="menulibre"/>
+      <property name="command-profile"     type="string" value="mugshot"/>
+      <property name="search-actions"      type="array">
+        <value type="int" value="0"/>
+        <property name="action-0" type="empty">
+          <property name="name"    type="string" value="Man Pages"/>
+          <property name="pattern" type="string" value="#"/>
+          <property name="command" type="string" value="xfce4-terminal -e &quot;man %s&quot;"/>
+          <property name="regex"   type="bool"   value="false"/>
+        </property>
+      </property>
+    </property>
+
+    <!-- 2. GLOBAL MENU.
+         Displays the menubar of whichever window has focus, exported over
+         DBus by appmenu-gtk3-module / appmenu-gtk2-module / Qt's dbusmenu. -->
+    <property name="plugin-2" type="string" value="appmenu">
+      <property name="compact-mode"        type="bool"   value="false"/>
+      <property name="bold-application-name" type="bool" value="true"/>
+      <property name="show-menu-icons"     type="bool"   value="false"/>
+      <property name="show-application-name" type="bool" value="true"/>
+      <property name="show-generic-name"   type="bool"   value="false"/>
+      <property name="ellipsize-mode"      type="uint"   value="3"/>
+      <property name="max-menu-width"      type="int"    value="800"/>
+    </property>
+
+    <!-- 3. Elastic spacer: everything after this is pinned right -->
+    <property name="plugin-3" type="string" value="separator">
+      <property name="style"  type="uint" value="0"/>
+      <property name="expand" type="bool" value="true"/>
+    </property>
+
+    <!-- 4. Status/notification area -->
+    <property name="plugin-4" type="string" value="systray">
+      <property name="square-icons"      type="bool" value="true"/>
+      <property name="symbolic-icons"    type="bool" value="true"/>
+      <property name="menu-is-primary"   type="bool" value="false"/>
+      <property name="hide-new-items"    type="bool" value="false"/>
+      <property name="icon-size"         type="int"  value="16"/>
+    </property>
+
+    <!-- 5. Volume -->
+    <property name="plugin-5" type="string" value="pulseaudio">
+      <property name="enable-keyboard-shortcuts" type="bool" value="true"/>
+      <property name="show-notifications"        type="bool" value="true"/>
+      <property name="play-sound"                type="bool" value="false"/>
+    </property>
+
+    <!-- 6. Clipboard manager -->
+    <property name="plugin-6" type="string" value="clipman"/>
+
+    <!-- 7. Battery / power.
+         Ubuntu 24.04 ships the battery plugin as `battery`; the older
+         `power-manager-plugin` name no longer exists. -->
+    <property name="plugin-7" type="string" value="battery">
+      <property name="display-label" type="uint" value="0"/>
+      <property name="hide-when-full" type="bool" value="true"/>
+    </property>
+
+    <!-- 8. Clock, in the macOS menu-bar format -->
+    <property name="plugin-8" type="string" value="clock">
+      <property name="digital-layout" type="uint"   value="3"/>
+      <property name="digital-time-format" type="string" value="%a %e %b  %H:%M"/>
+      <property name="mode"           type="uint"   value="2"/>
+      <property name="tooltip-format" type="string" value="%A, %d %B %Y"/>
+      <property name="show-frame"     type="bool"   value="false"/>
+    </property>
+
+    <!-- 9. Session / power actions -->
+    <property name="plugin-9" type="string" value="actions">
+      <property name="appearance" type="int" value="0"/>
+      <property name="ask-confirmation" type="bool" value="true"/>
+      <property name="items" type="array">
+        <value type="string" value="+lock-screen"/>
+        <value type="string" value="+switch-user"/>
+        <value type="string" value="+separator"/>
+        <value type="string" value="+suspend"/>
+        <value type="string" value="+hibernate"/>
+        <value type="string" value="+separator"/>
+        <value type="string" value="+shutdown"/>
+        <value type="string" value="+restart"/>
+        <value type="string" value="+separator"/>
+        <value type="string" value="+logout"/>
+      </property>
+    </property>
+
+  </property>
+</channel>

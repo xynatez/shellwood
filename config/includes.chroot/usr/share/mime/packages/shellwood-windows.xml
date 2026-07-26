@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
+  <!-- Shellwood-Research: make sure every Windows-executable form Thunar may
+       meet is typed, so the double-click handler always applies. -->
+  <mime-type type="application/x-ms-dos-executable">
+    <comment>Windows program</comment>
+    <glob pattern="*.exe"/>
+    <magic priority="60"><match type="string" value="MZ" offset="0"/></magic>
+    <sub-class-of type="application/x-executable"/>
+  </mime-type>
+  <mime-type type="application/x-bat">
+    <comment>Windows batch file</comment>
+    <glob pattern="*.bat"/>
+    <glob pattern="*.cmd"/>
+  </mime-type>
+  <mime-type type="application/x-ms-shortcut">
+    <comment>Windows shortcut</comment>
+    <glob pattern="*.lnk"/>
+  </mime-type>
+  <mime-type type="application/x-msi">
+    <comment>Windows installer package</comment>
+    <glob pattern="*.msi"/>
+  </mime-type>
+</mime-info>

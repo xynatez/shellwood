@@ -1,0 +1,110 @@
+#!/usr/bin/env bash
+# =============================================================================
+#  shellwood-exe :: run a Windows executable, with no terminal required
+# =============================================================================
+#  This is what a double-click on a .exe / .msi / .bat lands on. It:
+#    * creates the default Wine prefix on first use, with a GUI progress dialog
+#    * picks the right tool for the file type (wine / msiexec / wine cmd)
+#    * reports failures in a dialog rather than dying silently
+#    * never blocks the file manager
+#
+#  Note that kernel-level binfmt_misc registration (package wine-binfmt) also
+#  lets a .exe be executed directly. This wrapper adds the first-run prefix
+#  bootstrap and the user-visible error reporting that binfmt alone cannot do.
+# =============================================================================
+set -uo pipefail
+
+TARGET="${1:-}"
+LOG="${XDG_CACHE_HOME:-$HOME/.cache}/shellwood-exe.log"
+mkdir -p "$(dirname "$LOG")"
+
+notify() {  # notify <title> <body> [icon]
+  if command -v notify-send >/dev/null; then
+    notify-send -a "Shellwood" -i "${3:-wine}" "$1" "$2" || true
+  else
+    echo "$1: $2" >&2
+  fi
+}
+gui_error() {
+  if command -v zenity >/dev/null; then
+    zenity --error --width=420 --title="Shellwood — Windows Application" --text="$1" 2>/dev/null || true
+  fi
+  notify "Could not run application" "$1" dialog-error
+}
+
+if [ -z "$TARGET" ]; then
+  if command -v zenity >/dev/null; then
+    TARGET="$(zenity --file-selection --title='Select a Windows program' \
+              --file-filter='Windows programs | *.exe *.msi *.bat *.cmd *.lnk' 2>/dev/null)" || exit 0
+  else
+    echo "usage: shellwood-exe <file.exe>" >&2; exit 2
+  fi
+fi
+[ -e "$TARGET" ] || { gui_error "File not found:\n$TARGET"; exit 4; }
+
+command -v wine >/dev/null || { gui_error "Wine is not installed on this system."; exit 5; }
+
+export WINEPREFIX="${WINEPREFIX:-$HOME/.wine}"
+export WINEARCH="${WINEARCH:-win64}"
+# Silence Wine's very chatty fixme/err channels; full output still goes to $LOG
+export WINEDEBUG="${WINEDEBUG:-fixme-all,err-all}"
+
+# ------------------------------------------------- first-run prefix bootstrap
+# The prefix is created on demand rather than shipped in the image: a win64
+# prefix is over a gigabyte, and in a live session the writable layer lives in
+# RAM. Creation takes roughly twenty seconds on real hardware, behind the
+# progress dialog below.
+if [ ! -d "$WINEPREFIX/drive_c" ]; then
+  notify "Setting up Windows compatibility" \
+         "Preparing the Wine environment. This happens only once." wine
+  bootstrap_prefix() {
+    # Mono/Gecko are disabled up front so no download prompt can appear.
+    WINEDLLOVERRIDES="mscoree=d;mshtml=d" wineboot --init >>"$LOG" 2>&1
+    # Apply the Windows-metric font substitutions built at image build time.
+    if [ -r /usr/share/shellwood/wine-fontsub.reg ]; then
+      wine regedit /S /usr/share/shellwood/wine-fontsub.reg >>"$LOG" 2>&1 || true
+    fi
+    wine reg add 'HKCU\Software\Wine\DllOverrides' /v mscoree /d disabled /f >>"$LOG" 2>&1 || true
+  }
+  if command -v zenity >/dev/null; then
+    ( bootstrap_prefix; echo 100 ) |
+      zenity --progress --pulsate --auto-close --no-cancel --width=420 \
+             --title="Shellwood" \
+             --text="Setting up Windows compatibility for the first time…" 2>/dev/null
+  else
+    bootstrap_prefix
+  fi
+fi
+
+WORKDIR="$(cd "$(dirname "$TARGET")" 2>/dev/null && pwd)" || WORKDIR="$HOME"
+BASENAME="$(basename "$TARGET")"
+cd "$WORKDIR" || cd "$HOME"
+
+notify "Starting $BASENAME" "Running with Wine…" wine
+
+# ------------------------------------------------------------ dispatch -------
+shift || true
+case "${TARGET,,}" in
+  *.msi)          set -- msiexec /i "$BASENAME" "$@" ;;
+  *.bat|*.cmd)    set -- wine cmd /c "$BASENAME" "$@" ;;
+  *.lnk)          set -- wine start /unix "$BASENAME" "$@" ;;
+  *)              set -- wine "$BASENAME" "$@" ;;
+esac
+
+{
+  echo "=== $(date -Is) :: $WORKDIR/$BASENAME ==="
+} >> "$LOG"
+
+if "$@" >>"$LOG" 2>&1; then
+  exit 0
+else
+  rc=$?
+  # Wine returns the guest program's exit code; a non-zero code is usually the
+  # application's own choice, not a launcher failure. Only surface a dialog
+  # when Wine itself could not start the binary.
+  if grep -qiE "(is not a valid Win32|cannot find|Bad EXE format|could not load)" \
+       <(tail -20 "$LOG"); then
+    gui_error "$BASENAME could not be started by Wine.\n\nDetails were written to:\n$LOG"
+  fi
+  exit "$rc"
+fi

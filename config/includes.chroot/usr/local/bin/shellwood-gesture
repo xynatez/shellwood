@@ -1,0 +1,56 @@
+#!/usr/bin/env bash
+# =============================================================================
+#  shellwood-gesture :: actions bound to Touchegg trackpad gestures
+# =============================================================================
+#  Keeping the actions here (rather than inline in touchegg.conf) means the
+#  gesture map stays declarative and the behaviours can be fixed or extended
+#  without editing XML.
+# =============================================================================
+set -uo pipefail
+ACTION="${1:-}"
+
+has() { command -v "$1" >/dev/null 2>&1; }
+
+show_desktop_toggle() {
+  # xfdesktop exposes the toggle through xfconf; fall back to wmctrl.
+  if has xfconf-query; then
+    cur="$(xfconf-query -c xfce4-desktop -p /show-desktop 2>/dev/null || echo false)"
+    [ "$cur" = "true" ] && new=false || new=true
+    xfconf-query -c xfce4-desktop -p /show-desktop -s "$new" -n -t bool 2>/dev/null && return 0
+  fi
+  has wmctrl && wmctrl -k toggle
+}
+
+case "$ACTION" in
+  mission-control)
+    # Closest native equivalent to Mission Control: xfwm4's window preview
+    # cycler, which shows every window on the current workspace.
+    if has xdotool; then xdotool key --clearmodifiers super+Tab
+    elif has wmctrl; then wmctrl -k toggle; fi
+    ;;
+  show-desktop)
+    show_desktop_toggle
+    ;;
+  minimize)
+    has xdotool && xdotool getactivewindow windowminimize
+    ;;
+  maximize)
+    has wmctrl && wmctrl -r :ACTIVE: -b toggle,maximized_vert,maximized_horz
+    ;;
+  launchpad)
+    # Launchpad == the Spotlight-style full app grid
+    exec shellwood-search
+    ;;
+  workspace-next)
+    has xdotool && xdotool key --clearmodifiers ctrl+alt+Right
+    ;;
+  workspace-prev)
+    has xdotool && xdotool key --clearmodifiers ctrl+alt+Left
+    ;;
+  close-window)
+    has xdotool && xdotool getactivewindow windowclose
+    ;;
+  *)
+    echo "usage: shellwood-gesture {mission-control|show-desktop|minimize|maximize|launchpad|workspace-next|workspace-prev|close-window}" >&2
+    exit 2 ;;
+esac

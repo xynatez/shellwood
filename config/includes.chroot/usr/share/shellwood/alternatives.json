@@ -1,0 +1,228 @@
+{
+  "version": 1,
+  "description": "Shellwood-Research curated cross-platform application map. Maps the Windows/macOS application a user already knows to the closest Linux equivalents, preferring Flatpak for delivery.",
+  "entries": [
+    {
+      "origin": "Adobe Photoshop", "platform": "Windows / macOS", "category": "Graphics",
+      "query": ["photoshop", "adobe photoshop", "psd", "photo editor", "image editor"],
+      "alternatives": [
+        {"name": "GIMP", "summary": "Full-featured raster image editor; the closest like-for-like Photoshop replacement.", "flatpak": "org.gimp.GIMP", "apt": "gimp", "match": "closest"},
+        {"name": "Krita", "summary": "Digital painting and illustration, excellent brush engine.", "flatpak": "org.kde.krita", "apt": "krita", "match": "strong"},
+        {"name": "Photopea", "summary": "Browser-based editor that opens .psd files directly.", "web": "https://www.photopea.com", "match": "web"}
+      ]
+    },
+    {
+      "origin": "Adobe Illustrator", "platform": "Windows / macOS", "category": "Graphics",
+      "query": ["illustrator", "adobe illustrator", "vector", "svg editor", "ai file"],
+      "alternatives": [
+        {"name": "Inkscape", "summary": "Professional vector graphics editor, native SVG.", "flatpak": "org.inkscape.Inkscape", "apt": "inkscape", "match": "closest"}
+      ]
+    },
+    {
+      "origin": "Adobe Premiere Pro", "platform": "Windows / macOS", "category": "Video",
+      "query": ["premiere", "adobe premiere", "video editor", "video editing", "final cut", "final cut pro", "imovie"],
+      "alternatives": [
+        {"name": "Kdenlive", "summary": "Multi-track non-linear video editor.", "flatpak": "org.kde.kdenlive", "apt": "kdenlive", "match": "closest"},
+        {"name": "Shotcut", "summary": "Simpler timeline editor, wide format support.", "flatpak": "org.shotcut.Shotcut", "apt": "shotcut", "match": "strong"},
+        {"name": "DaVinci Resolve", "summary": "Industry-grade grading and edit suite (free tier, manual download).", "web": "https://www.blackmagicdesign.com/products/davinciresolve", "match": "pro"}
+      ]
+    },
+    {
+      "origin": "Microsoft Office", "platform": "Windows / macOS", "category": "Productivity",
+      "query": ["office", "microsoft office", "word", "excel", "powerpoint", "msoffice", "docx", "xlsx", "pptx", "pages", "numbers", "keynote"],
+      "alternatives": [
+        {"name": "LibreOffice", "summary": "Complete office suite; reads and writes .docx/.xlsx/.pptx.", "flatpak": "org.libreoffice.LibreOffice", "apt": "libreoffice", "match": "closest"},
+        {"name": "ONLYOFFICE Desktop", "summary": "Closest visual and format fidelity to Microsoft Office.", "flatpak": "org.onlyoffice.desktopeditors", "match": "strong"},
+        {"name": "WPS Office", "summary": "Familiar ribbon interface, strong .doc compatibility.", "flatpak": "com.wps.Office", "match": "alternative"}
+      ]
+    },
+    {
+      "origin": "Microsoft Outlook", "platform": "Windows / macOS", "category": "Productivity",
+      "query": ["outlook", "mail client", "email client", "apple mail", "thunderbird"],
+      "alternatives": [
+        {"name": "Thunderbird", "summary": "Mail, calendar and contacts in one client.", "flatpak": "org.mozilla.Thunderbird", "apt": "thunderbird", "match": "closest"},
+        {"name": "Evolution", "summary": "Groupware client with strong Exchange support.", "flatpak": "org.gnome.Evolution", "apt": "evolution", "match": "strong"}
+      ]
+    },
+    {
+      "origin": "Notepad++", "platform": "Windows", "category": "Development",
+      "query": ["notepad++", "notepad", "text editor", "sublime", "sublime text", "textedit"],
+      "alternatives": [
+        {"name": "VS Code / VSCodium", "summary": "Extensible editor with a huge extension ecosystem.", "flatpak": "com.vscodium.codium", "match": "closest"},
+        {"name": "Geany", "summary": "Very light IDE-like editor; fast on old hardware.", "apt": "geany", "match": "strong"},
+        {"name": "Mousepad", "summary": "Already installed. Minimal XFCE text editor.", "apt": "mousepad", "match": "installed"}
+      ]
+    },
+    {
+      "origin": "Visual Studio", "platform": "Windows", "category": "Development",
+      "query": ["visual studio", "vs", "ide", "xcode"],
+      "alternatives": [
+        {"name": "VSCodium", "summary": "Telemetry-free build of VS Code.", "flatpak": "com.vscodium.codium", "match": "closest"},
+        {"name": "JetBrains Toolbox", "summary": "IntelliJ, PyCharm, CLion and friends.", "flatpak": "com.jetbrains.IntelliJ-IDEA-Community", "match": "strong"}
+      ]
+    },
+    {
+      "origin": "Windows Media Player", "platform": "Windows", "category": "Media",
+      "query": ["windows media player", "wmp", "media player", "quicktime", "vlc", "video player"],
+      "alternatives": [
+        {"name": "VLC", "summary": "Plays essentially every codec without extra downloads.", "flatpak": "org.videolan.VLC", "apt": "vlc", "match": "closest"},
+        {"name": "MPV", "summary": "Minimal, GPU-accelerated, keyboard-driven player.", "apt": "mpv", "match": "strong"}
+      ]
+    },
+    {
+      "origin": "iTunes / Apple Music", "platform": "macOS", "category": "Media",
+      "query": ["itunes", "apple music", "music player", "spotify", "groove"],
+      "alternatives": [
+        {"name": "Rhythmbox", "summary": "Library-based music player with podcast support.", "flatpak": "org.gnome.Rhythmbox3", "apt": "rhythmbox", "match": "closest"},
+        {"name": "Spotify", "summary": "Official Spotify desktop client.", "flatpak": "com.spotify.Client", "match": "strong"},
+        {"name": "Strawberry", "summary": "For large local libraries and audiophile formats.", "flatpak": "org.strawberrymusicplayer.strawberry", "match": "alternative"}
+      ]
+    },
+    {
+      "origin": "WinRAR / 7-Zip", "platform": "Windows", "category": "Utilities",
+      "query": ["winrar", "7zip", "7-zip", "rar", "archive", "unzip", "zip", "keka"],
+      "alternatives": [
+        {"name": "Xarchiver", "summary": "Already installed. Handles zip, rar, 7z, tar and more.", "apt": "xarchiver", "match": "installed"},
+        {"name": "PeaZip", "summary": "Closest to the WinRAR/7-Zip interface.", "flatpak": "io.github.peazip.PeaZip", "match": "strong"}
+      ]
+    },
+    {
+      "origin": "Google Chrome", "platform": "Windows / macOS", "category": "Internet",
+      "query": ["chrome", "google chrome", "browser", "edge", "safari", "firefox", "brave", "internet"],
+      "alternatives": [
+        {"name": "Firefox", "summary": "Independent engine, strong privacy defaults.", "flatpak": "org.mozilla.firefox", "match": "closest"},
+        {"name": "Brave", "summary": "Chromium-based with built-in ad blocking.", "flatpak": "com.brave.Browser", "match": "strong"},
+        {"name": "Chromium", "summary": "The open-source base of Chrome.", "flatpak": "org.chromium.Chromium", "match": "strong"},
+        {"name": "GNOME Web", "summary": "Already installed. Very light WebKit browser.", "apt": "epiphany-browser", "match": "installed"}
+      ]
+    },
+    {
+      "origin": "Adobe Acrobat", "platform": "Windows / macOS", "category": "Productivity",
+      "query": ["acrobat", "adobe acrobat", "pdf", "pdf reader", "pdf editor", "preview"],
+      "alternatives": [
+        {"name": "Okular", "summary": "PDF viewer with annotation and form support.", "flatpak": "org.kde.okular", "apt": "okular", "match": "closest"},
+        {"name": "LibreOffice Draw", "summary": "Edits PDF content directly.", "flatpak": "org.libreoffice.LibreOffice", "match": "strong"},
+        {"name": "Xournal++", "summary": "Handwritten annotation and signing.", "flatpak": "com.github.xournalpp.xournalpp", "apt": "xournalpp", "match": "alternative"}
+      ]
+    },
+    {
+      "origin": "Skype / Teams / Zoom", "platform": "Windows / macOS", "category": "Communication",
+      "query": ["skype", "teams", "microsoft teams", "zoom", "facetime", "video call", "meeting"],
+      "alternatives": [
+        {"name": "Zoom", "summary": "Official Linux client.", "flatpak": "us.zoom.Zoom", "match": "closest"},
+        {"name": "Element", "summary": "Matrix-based secure team chat and calls.", "flatpak": "im.riot.Riot", "match": "strong"},
+        {"name": "Signal", "summary": "End-to-end encrypted messaging.", "flatpak": "org.signal.Signal", "match": "alternative"}
+      ]
+    },
+    {
+      "origin": "Notion / OneNote", "platform": "Windows / macOS", "category": "Productivity",
+      "query": ["notion", "onenote", "evernote", "notes", "note taking", "obsidian"],
+      "alternatives": [
+        {"name": "Obsidian", "summary": "Local-first markdown knowledge base.", "flatpak": "md.obsidian.Obsidian", "match": "closest"},
+        {"name": "Joplin", "summary": "Open-source notes with sync and web clipper.", "flatpak": "net.cozic.joplin_desktop", "match": "strong"},
+        {"name": "Logseq", "summary": "Outliner-style networked notes.", "flatpak": "com.logseq.Logseq", "match": "alternative"}
+      ]
+    },
+    {
+      "origin": "Steam", "platform": "Windows / macOS", "category": "Games",
+      "query": ["steam", "games", "gaming", "epic games", "lutris", "proton"],
+      "alternatives": [
+        {"name": "Steam", "summary": "Official client; Proton runs a large Windows catalogue.", "flatpak": "com.valvesoftware.Steam", "match": "closest"},
+        {"name": "Lutris", "summary": "Manages Epic, GOG, Battle.net and emulators.", "flatpak": "net.lutris.Lutris", "match": "strong"},
+        {"name": "Heroic Games Launcher", "summary": "Epic Games and GOG client.", "flatpak": "com.heroicgameslauncher.hgl", "match": "alternative"}
+      ]
+    },
+    {
+      "origin": "Bottles", "platform": "Linux", "category": "Compatibility",
+      "query": ["bottles", "wine gui", "wine manager", "windows apps", "prefix manager", "playonlinux", "crossover"],
+      "alternatives": [
+        {"name": "Bottles", "summary": "Modern GUI for managing Wine prefixes. Delivered as a Flatpak.", "flatpak": "com.usebottles.bottles", "match": "closest"},
+        {"name": "Q4Wine", "summary": "Already installed. Native Qt prefix manager, works offline.", "apt": "q4wine", "match": "installed"},
+        {"name": "PlayOnLinux", "summary": "Already installed. Scripted installers for common Windows apps.", "apt": "playonlinux", "match": "installed"}
+      ]
+    },
+    {
+      "origin": "Autodesk AutoCAD", "platform": "Windows / macOS", "category": "Engineering",
+      "query": ["autocad", "cad", "3d modelling", "3d modeling", "sketchup", "fusion 360", "solidworks"],
+      "alternatives": [
+        {"name": "FreeCAD", "summary": "Parametric 3D CAD modeller.", "flatpak": "org.freecadweb.FreeCAD", "apt": "freecad", "match": "closest"},
+        {"name": "LibreCAD", "summary": "2D drafting, closest to classic AutoCAD workflows.", "flatpak": "org.librecad.librecad", "apt": "librecad", "match": "strong"},
+        {"name": "Blender", "summary": "3D modelling, animation and rendering.", "flatpak": "org.blender.Blender", "apt": "blender", "match": "alternative"}
+      ]
+    },
+    {
+      "origin": "Audacity / GarageBand", "platform": "Windows / macOS", "category": "Audio",
+      "query": ["audacity", "garageband", "audio editor", "daw", "fl studio", "ableton", "recording"],
+      "alternatives": [
+        {"name": "Audacity", "summary": "Multi-track audio recorder and editor.", "flatpak": "org.audacityteam.Audacity", "apt": "audacity", "match": "closest"},
+        {"name": "Ardour", "summary": "Full digital audio workstation.", "flatpak": "org.ardour.Ardour", "apt": "ardour", "match": "strong"},
+        {"name": "LMMS", "summary": "Pattern-based music production, FL Studio-like.", "flatpak": "io.lmms.LMMS", "apt": "lmms", "match": "alternative"}
+      ]
+    },
+    {
+      "origin": "TeamViewer / Remote Desktop", "platform": "Windows / macOS", "category": "Utilities",
+      "query": ["teamviewer", "remote desktop", "rdp", "vnc", "anydesk", "screen sharing"],
+      "alternatives": [
+        {"name": "Remmina", "summary": "RDP, VNC, SPICE and SSH in one client.", "flatpak": "org.remmina.Remmina", "apt": "remmina", "match": "closest"},
+        {"name": "RustDesk", "summary": "Open-source TeamViewer-style remote access.", "flatpak": "com.rustdesk.RustDesk", "match": "strong"}
+      ]
+    },
+    {
+      "origin": "CCleaner", "platform": "Windows", "category": "Utilities",
+      "query": ["ccleaner", "cleaner", "disk cleanup", "system cleaner", "onyx"],
+      "alternatives": [
+        {"name": "BleachBit", "summary": "Frees disk space and shreds temporary files.", "flatpak": "org.bleachbit.BleachBit", "apt": "bleachbit", "match": "closest"},
+        {"name": "Stacer", "summary": "System monitor and cleanup with a modern UI.", "apt": "stacer", "match": "strong"}
+      ]
+    },
+    {
+      "origin": "Windows Defender / Antivirus", "platform": "Windows", "category": "Security",
+      "query": ["antivirus", "defender", "virus", "malware", "norton", "mcafee"],
+      "alternatives": [
+        {"name": "ClamTk", "summary": "GUI for the ClamAV scanner. Mainly useful for scanning files bound for Windows machines.", "flatpak": "com.gitlab.davem.ClamTk", "apt": "clamtk", "match": "closest"},
+        {"name": "GUFW Firewall", "summary": "Already installed. Graphical firewall configuration.", "apt": "gufw", "match": "installed"}
+      ]
+    },
+    {
+      "origin": "Time Machine / File History", "platform": "macOS / Windows", "category": "Backup",
+      "query": ["time machine", "backup", "file history", "restore", "snapshot", "system restore"],
+      "alternatives": [
+        {"name": "Timeshift", "summary": "Already installed and scheduled. System snapshots and rollback.", "apt": "timeshift", "match": "installed"},
+        {"name": "Déjà Dup", "summary": "Simple encrypted backups of your personal files.", "flatpak": "org.gnome.DejaDup", "apt": "deja-dup", "match": "strong"}
+      ]
+    },
+    {
+      "origin": "Task Manager / Activity Monitor", "platform": "Windows / macOS", "category": "Utilities",
+      "query": ["task manager", "activity monitor", "process", "resource monitor", "htop"],
+      "alternatives": [
+        {"name": "XFCE Task Manager", "summary": "Already installed. Lightweight process viewer.", "apt": "xfce4-taskmanager", "match": "installed"},
+        {"name": "Mission Center", "summary": "Modern, Windows-11-style resource monitor.", "flatpak": "io.missioncenter.MissionCenter", "match": "strong"}
+      ]
+    },
+    {
+      "origin": "Paint / Preview markup", "platform": "Windows / macOS", "category": "Graphics",
+      "query": ["paint", "mspaint", "ms paint", "drawing", "simple editor", "paint.net"],
+      "alternatives": [
+        {"name": "Drawing", "summary": "The closest match to MS Paint.", "flatpak": "com.github.maoschanz.drawing", "match": "closest"},
+        {"name": "Pinta", "summary": "Paint.NET-style layered editor.", "flatpak": "com.github.PintaProject.Pinta", "apt": "pinta", "match": "strong"}
+      ]
+    },
+    {
+      "origin": "OBS Studio", "platform": "Windows / macOS", "category": "Video",
+      "query": ["obs", "streaming", "screen recorder", "screen capture", "recording", "camtasia"],
+      "alternatives": [
+        {"name": "OBS Studio", "summary": "Screen recording and live streaming.", "flatpak": "com.obsproject.Studio", "apt": "obs-studio", "match": "closest"},
+        {"name": "XFCE Screenshooter", "summary": "Already installed. Bound to the Print key.", "apt": "xfce4-screenshooter", "match": "installed"}
+      ]
+    },
+    {
+      "origin": "Dropbox / OneDrive / iCloud", "platform": "Windows / macOS", "category": "Cloud",
+      "query": ["dropbox", "onedrive", "icloud", "google drive", "cloud storage", "sync"],
+      "alternatives": [
+        {"name": "Nextcloud Desktop", "summary": "Self-hosted or hosted file sync.", "flatpak": "com.nextcloud.desktopclient.nextcloud", "apt": "nextcloud-desktop", "match": "closest"},
+        {"name": "Insync", "summary": "Commercial Google Drive and OneDrive sync.", "web": "https://www.insynchq.com", "match": "alternative"},
+        {"name": "rclone", "summary": "Command-line sync for 70+ cloud providers.", "apt": "rclone", "match": "alternative"}
+      ]
+    }
+  ]
+}

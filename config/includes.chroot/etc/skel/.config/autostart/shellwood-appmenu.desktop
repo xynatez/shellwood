@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Global menu bridge
+Comment=Exports application menus to the top panel
+Exec=sh -c 'command -v appmenu-registrar >/dev/null && exec appmenu-registrar'
+TryExec=/bin/sh
+Terminal=false
+NoDisplay=true
+X-GNOME-Autostart-enabled=true
+OnlyShowIn=XFCE;

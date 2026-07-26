@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Shellwood First Run
+Exec=shellwood-welcome
+TryExec=shellwood-welcome
+Icon=distributor-logo-shellwood
+Terminal=false
+NoDisplay=true
+X-GNOME-Autostart-Delay=6
+OnlyShowIn=XFCE;

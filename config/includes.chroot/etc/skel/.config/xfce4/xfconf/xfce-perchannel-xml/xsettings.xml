@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Shellwood-Research :: global GTK look & feel -->
+<channel name="xsettings" version="1.0">
+  <property name="Net" type="empty">
+    <property name="ThemeName"       type="string" value="WhiteSur-Light"/>
+    <property name="IconThemeName"   type="string" value="WhiteSur"/>
+    <property name="DoubleClickTime" type="int"    value="400"/>
+    <property name="DndDragThreshold" type="int"   value="8"/>
+    <property name="CursorBlink"     type="bool"   value="true"/>
+    <property name="CursorBlinkTime" type="int"    value="1200"/>
+    <property name="SoundThemeName"  type="string" value="freedesktop"/>
+    <property name="EnableEventSounds"      type="bool" value="false"/>
+    <property name="EnableInputFeedbackSounds" type="bool" value="false"/>
+  </property>
+  <property name="Xft" type="empty">
+    <property name="DPI"       type="int"    value="-1"/>
+    <property name="Antialias" type="int"    value="1"/>
+    <property name="Hinting"   type="int"    value="1"/>
+    <property name="HintStyle" type="string" value="hintslight"/>
+    <property name="RGBA"      type="string" value="rgb"/>
+    <property name="Lcdfilter" type="string" value="lcddefault"/>
+  </property>
+  <property name="Gtk" type="empty">
+    <!-- Inter is the closest freely-licensed match to the macOS system face -->
+    <property name="FontName"           type="string" value="Inter 10"/>
+    <property name="MonospaceFontName"  type="string" value="Fira Code 10"/>
+    <property name="CursorThemeName"    type="string" value="WhiteSur-cursors"/>
+    <property name="CursorThemeSize"    type="int"    value="24"/>
+    <property name="IconSizes"          type="string" value=""/>
+    <property name="ToolbarStyle"       type="string" value="icons"/>
+    <property name="ToolbarIconSize"    type="int"    value="3"/>
+    <property name="MenuImages"         type="bool"   value="true"/>
+    <property name="ButtonImages"       type="bool"   value="true"/>
+    <property name="CanChangeAccels"    type="bool"   value="false"/>
+    <property name="DecorationLayout"   type="string" value="close,minimize,maximize:menu"/>
+    <property name="TitlebarMiddleClick" type="string" value="lower"/>
+    <!-- Load the global-menu exporter into every GTK application -->
+    <property name="Modules"            type="string" value="appmenu-gtk-module"/>
+    <property name="ShellShowsMenubar"  type="bool"   value="true"/>
+    <property name="ShellShowsAppMenu"  type="bool"   value="true"/>
+  </property>
+</channel>

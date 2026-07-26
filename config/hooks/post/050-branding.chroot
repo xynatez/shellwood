@@ -1,0 +1,127 @@
+#!/bin/bash
+# =============================================================================
+#  hook 050-branding :: distributor logo, icons, wallpaper, boot splash
+# =============================================================================
+set -uo pipefail
+echo "[050-branding] applying branding"
+
+SVG=/usr/share/shellwood/logo/shellwood-logo.svg
+[ -f "$SVG" ] || { echo "[050-branding] logo missing, skipping"; exit 0; }
+
+# ---- Render the logo into the hicolor icon theme at the usual sizes ---------
+# Panels, the greeter and the welcome dialog all reference the icon by the
+# name "distributor-logo-shellwood".
+for size in 16 22 24 32 48 64 128 256; do
+  d="/usr/share/icons/hicolor/${size}x${size}/apps"
+  mkdir -p "$d"
+  if command -v rsvg-convert >/dev/null 2>&1; then
+    rsvg-convert -w "$size" -h "$size" "$SVG" -o "$d/distributor-logo-shellwood.png" 2>/dev/null || true
+  elif command -v convert >/dev/null 2>&1; then
+    convert -background none -resize "${size}x${size}" "$SVG" \
+      "$d/distributor-logo-shellwood.png" 2>/dev/null || true
+  fi
+done
+mkdir -p /usr/share/icons/hicolor/scalable/apps
+cp "$SVG" /usr/share/icons/hicolor/scalable/apps/distributor-logo-shellwood.svg
+# Whisker menu and several XFCE dialogs look for these generic names
+for alias in start-here distributor-logo; do
+  cp "$SVG" "/usr/share/icons/hicolor/scalable/apps/${alias}-shellwood.svg" 2>/dev/null || true
+done
+gtk-update-icon-cache -f /usr/share/icons/hicolor >/dev/null 2>&1 || true
+echo "[050-branding] logo rendered into hicolor theme"
+
+# ---- Default wallpaper for XFCE's own fallback path ------------------------
+mkdir -p /usr/share/backgrounds/xfce
+ln -sf /usr/share/backgrounds/shellwood/shellwood-default.png \
+       /usr/share/backgrounds/xfce/xfce-shellwood.png
+# Make the Shellwood wallpaper the system default so a user whose xfconf is
+# reset still gets a branded desktop.
+if [ -f /usr/share/backgrounds/xfce/xfce-verticals.png ]; then
+  mv /usr/share/backgrounds/xfce/xfce-verticals.png \
+     /usr/share/backgrounds/xfce/xfce-verticals.png.orig 2>/dev/null || true
+  ln -sf /usr/share/backgrounds/shellwood/shellwood-default.png \
+         /usr/share/backgrounds/xfce/xfce-verticals.png
+fi
+
+# ---- Plymouth boot splash ---------------------------------------------------
+if command -v plymouth-set-default-theme >/dev/null 2>&1; then
+  plymouth-set-default-theme spinner >/dev/null 2>&1 || true
+  # Drop the logo into the spinner theme so the boot animation is branded
+  for p in /usr/share/plymouth/themes/spinner; do
+    [ -d "$p" ] || continue
+    if command -v rsvg-convert >/dev/null 2>&1; then
+      rsvg-convert -w 128 -h 128 "$SVG" -o "$p/watermark.png" 2>/dev/null || true
+    elif command -v convert >/dev/null 2>&1; then
+      convert -background none -resize 128x128 "$SVG" "$p/watermark.png" 2>/dev/null || true
+    fi
+  done
+  cp "$SVG" /usr/share/plymouth/shellwood-logo.svg 2>/dev/null || true
+  echo "[050-branding] plymouth theme set"
+fi
+
+# ---- os identity ------------------------------------------------------------
+# Written here rather than only in build.sh's finalize stage so that the
+# in-chroot self-test, which runs at the end of the hook chain, sees the real
+# distribution identity instead of the Ubuntu base's.
+cat > /etc/os-release <<'EOF'
+PRETTY_NAME="Shellwood-Research 1.0 (Sequoia)"
+NAME="Shellwood-Research"
+VERSION_ID="1.0"
+VERSION="1.0 (Sequoia)"
+VERSION_CODENAME=sequoia
+ID=shellwood
+ID_LIKE="ubuntu debian"
+HOME_URL="https://example.invalid/shellwood"
+SUPPORT_URL="https://example.invalid/shellwood/support"
+UBUNTU_CODENAME=noble
+EOF
+# /usr/lib/os-release is the canonical location and /etc/os-release the
+# compatibility symlink. Linking them the other way round (or twice) creates
+# a self-referential loop: "Too many levels of symbolic links".
+rm -f /usr/lib/os-release
+cp /etc/os-release /usr/lib/os-release
+
+# ---- lsb / motd -------------------------------------------------------------
+cat > /etc/lsb-release <<'EOF'
+DISTRIB_ID=Shellwood-Research
+DISTRIB_RELEASE=1.0
+DISTRIB_CODENAME=sequoia
+DISTRIB_DESCRIPTION="Shellwood-Research 1.0 (Sequoia)"
+EOF
+
+rm -f /etc/update-motd.d/10-help-text /etc/update-motd.d/50-motd-news 2>/dev/null || true
+cat > /etc/update-motd.d/00-shellwood <<'MOTD'
+#!/bin/sh
+printf '\n  Shellwood-Research 1.0 "Sequoia"\n'
+printf '  Super+Space search  ·  Super+Arrows snap  ·  double-click .exe to run\n'
+printf '  Software centre: shellwood-store        Snapshots: timeshift\n\n'
+MOTD
+chmod +x /etc/update-motd.d/00-shellwood
+
+# ---- Neofetch/ascii identity -----------------------------------------------
+mkdir -p /etc/skel/.config/neofetch
+cat > /etc/skel/.config/neofetch/config.conf <<'EOF'
+print_info() {
+    info title
+    info underline
+    info "OS" distro
+    info "Host" model
+    info "Kernel" kernel
+    info "Uptime" uptime
+    info "Shell" shell
+    info "DE" de
+    info "WM" wm
+    info "Theme" theme
+    info "Icons" icons
+    info "Terminal" term
+    info "CPU" cpu
+    info "Memory" memory
+    info cols
+}
+ascii_distro="ubuntu"
+colors=(5 13 7 5 7 7)
+bold="on"
+EOF
+
+echo "[050-branding] done"
+exit 0

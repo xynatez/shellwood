@@ -1,0 +1,228 @@
+#!/bin/bash
+# =============================================================================
+#  hook 030-wine :: Windows executable integration
+# =============================================================================
+#  Three independent mechanisms are configured so that running a .exe works
+#  regardless of how the user reaches it:
+#
+#    1. binfmt_misc      -- the KERNEL hands any PE/COFF binary to Wine, so
+#                           `./setup.exe` works from a shell.
+#    2. MIME + .desktop  -- Thunar's double-click resolves to shellwood-exe.
+#    3. shellwood-exe    -- bootstraps the prefix and reports errors in a GUI.
+# =============================================================================
+set -uo pipefail
+echo "[030-wine] configuring Windows executable support"
+
+# ------------------------------------------------------------ 1. binfmt -----
+# The wine-binfmt package ships /usr/lib/binfmt.d/wine.conf. Confirm it and
+# provide our own registration if the package layout differs.
+BINFMT_CONF=""
+for c in /usr/lib/binfmt.d/wine.conf /usr/share/binfmts/wine /etc/binfmt.d/wine.conf; do
+  [ -e "$c" ] && { BINFMT_CONF="$c"; break; }
+done
+if [ -z "$BINFMT_CONF" ]; then
+  echo "[030-wine] no packaged binfmt config found -- writing our own"
+  mkdir -p /usr/lib/binfmt.d
+  # Magic 'MZ' at offset 0 identifies a DOS/PE executable.
+  printf ':wine:M::MZ::%s:\n' "$(command -v wine || echo /usr/bin/wine)" \
+    > /usr/lib/binfmt.d/wine.conf
+  BINFMT_CONF=/usr/lib/binfmt.d/wine.conf
+fi
+echo "[030-wine] binfmt config: $BINFMT_CONF"
+cat "$BINFMT_CONF" 2>/dev/null | head -3
+
+# update-binfmts is Debian's registration front end; it cannot take effect
+# inside a chroot (no binfmt_misc mount), so we only ensure it is enabled.
+if command -v update-binfmts >/dev/null; then
+  update-binfmts --enable wine 2>/dev/null && echo "[030-wine] update-binfmts: wine enabled" \
+    || echo "[030-wine] update-binfmts deferred to first boot (expected in chroot)"
+fi
+systemctl enable systemd-binfmt.service >/dev/null 2>&1 || true
+
+# ---------------------------------------------------------- 2. MIME/assoc ---
+update-mime-database /usr/share/mime >/dev/null 2>&1 || true
+
+# System-wide default application for Windows executables. This is what makes
+# a double-click work for every user, including the live session user, without
+# any per-user setup.
+mkdir -p /etc/xdg
+cat > /etc/xdg/mimeapps.list <<'EOF'
+[Default Applications]
+application/x-ms-dos-executable=shellwood-wine.desktop
+application/x-msdownload=shellwood-wine.desktop
+application/vnd.microsoft.portable-executable=shellwood-wine.desktop
+application/x-msdos-program=shellwood-wine.desktop
+application/x-msi=shellwood-wine.desktop
+application/x-ms-shortcut=shellwood-wine.desktop
+application/x-bat=shellwood-wine.desktop
+application/x-wine-extension-msp=shellwood-wine.desktop
+
+[Added Associations]
+application/x-ms-dos-executable=shellwood-wine.desktop;q4wine.desktop;playonlinux.desktop;
+application/x-msi=shellwood-wine.desktop;
+EOF
+
+update-desktop-database /usr/share/applications >/dev/null 2>&1 || true
+
+# Thunar asks before running executables it does not recognise. Point its
+# "execute" preference at the MIME handler instead so .exe files just open.
+mkdir -p /etc/skel/.config/xfce4/xfconf/xfce-perchannel-xml
+cat > /etc/skel/.config/xfce4/xfconf/xfce-perchannel-xml/thunar.xml <<'EOF'
+<?xml version="1.0" encoding="UTF-8"?>
+<channel name="thunar" version="1.0">
+  <property name="misc-exec-shell-scripts-by-default" type="bool" value="false"/>
+  <property name="misc-single-click"        type="bool"   value="false"/>
+  <property name="misc-thumbnail-mode"      type="string" value="THUNAR_THUMBNAIL_MODE_ALWAYS"/>
+  <property name="misc-file-size-binary"    type="bool"   value="true"/>
+  <property name="misc-date-style"          type="string" value="THUNAR_DATE_STYLE_LONG"/>
+  <property name="last-view"                type="string" value="ThunarIconView"/>
+  <property name="last-icon-view-zoom-level" type="string" value="THUNAR_ZOOM_LEVEL_100_PERCENT"/>
+  <property name="last-show-hidden"         type="bool"   value="false"/>
+  <property name="misc-middle-click-in-tab" type="bool"   value="true"/>
+  <property name="last-details-view-column-widths" type="string" value="50,133,50,50,178,50,50,73,70"/>
+</channel>
+EOF
+
+# ------------------------------------------------ 3. Wine runtime defaults ---
+# Suppress the Mono/Gecko installation prompts for every new prefix, and set a
+# sane default architecture. Users who need .NET get it via winetricks from
+# the first-run wizard.
+cat > /etc/skel/.wine-defaults.reg <<'EOF'
+REGEDIT4
+
+[HKEY_CURRENT_USER\Software\Wine\DllOverrides]
+"mscoree"="disabled"
+EOF
+
+cat > /etc/profile.d/shellwood-wine.sh <<'EOF'
+# Shellwood-Research :: Wine defaults
+export WINEARCH="${WINEARCH:-win64}"
+export WINEPREFIX="${WINEPREFIX:-$HOME/.wine}"
+# Keep Wine quiet on the console; shellwood-exe logs the detail to a file.
+export WINEDEBUG="${WINEDEBUG:-fixme-all,err-all}"
+EOF
+
+# ------------------------------- 4. build-time Wine verification + font subst -
+# A Wine prefix is built here for two purposes: to register the font
+# substitutions, and -- more importantly -- to actually execute a real Windows
+# binary at native speed and prove the whole mechanism works in this image.
+#
+# The prefix is then DELETED rather than shipped. A win64 prefix is ~1.3 GB,
+# and in a live session the writable layer is RAM-backed, so copying one into
+# a user's home would exhaust memory on exactly the low-spec machines this
+# distribution targets. shellwood-exe creates the prefix on first use instead,
+# behind a progress dialog, which takes about twenty seconds on real hardware.
+TEMPLATE=/tmp/wine-verify-prefix
+export WINEPREFIX="$TEMPLATE"
+export WINEARCH=win64
+# Disable Mono/Gecko prompts and winemenubuilder (which otherwise scribbles
+# .desktop files into the build root for every Windows program it sees).
+export WINEDLLOVERRIDES="mscoree=d;mshtml=d;winemenubuilder.exe=d"
+export WINEDEBUG=fixme-all,err-all
+rm -rf "$TEMPLATE"
+mkdir -p "$(dirname "$TEMPLATE")"
+
+# Any Wine daemon left over from a previous attempt must go, or it will keep
+# serving the old (possibly broken) prefix.
+timeout 30 wineserver -k 2>/dev/null || true
+
+echo "[030-wine] creating Wine prefix template"
+if command -v xvfb-run >/dev/null; then
+  timeout 600 xvfb-run -a wineboot --init >/tmp/wineboot.log 2>&1 || true
+else
+  timeout 600 wineboot --init >/tmp/wineboot.log 2>&1 || true
+fi
+# wineserver keeps running after wineboot; wait for it to settle and exit.
+timeout 120 wineserver -w 2>/dev/null || true
+
+if [ -d "$TEMPLATE/drive_c" ]; then
+  echo "[030-wine] prefix template created ($(du -sh "$TEMPLATE" | cut -f1))"
+
+  # ---- Font substitution -------------------------------------------------
+  # Map the Microsoft font names Windows applications ask for onto the
+  # metrically-identical faces that are actually installed.
+  cat > /tmp/fontsub.reg <<'REGEOF'
+REGEDIT4
+
+[HKEY_LOCAL_MACHINE\Software\Microsoft\Windows NT\CurrentVersion\FontSubstitutes]
+"Arial"="Liberation Sans"
+"Arial CE,238"="Liberation Sans"
+"Helvetica"="Liberation Sans"
+"Times New Roman"="Liberation Serif"
+"Times"="Liberation Serif"
+"Courier New"="Liberation Mono"
+"Courier"="Liberation Mono"
+"Calibri"="Carlito"
+"Cambria"="Caladea"
+"Segoe UI"="Inter"
+"Tahoma"="Liberation Sans"
+"Verdana"="Liberation Sans"
+"MS Shell Dlg"="Liberation Sans"
+"MS Shell Dlg 2"="Liberation Sans"
+"MS Sans Serif"="Liberation Sans"
+
+[HKEY_CURRENT_USER\Software\Wine\DllOverrides]
+"mscoree"="disabled"
+"mshtml"="disabled"
+"winemenubuilder.exe"=""
+REGEOF
+# NOTE: do NOT write HKCU\Software\Wine\Explorer "Desktop"="". An empty value
+# still switches Wine into virtual-desktop mode, so wineboot launches
+# `explorer.exe /desktop`; when the temporary Xvfb display goes away that
+# process crashes, wineserver restarts it, and the build forks hundreds of
+# crashing explorers. Leaving the key absent keeps Wine in windowed mode.
+  if command -v xvfb-run >/dev/null; then
+    timeout 180 xvfb-run -a wine regedit /S /tmp/fontsub.reg >/dev/null 2>&1 || true
+  fi
+  timeout 120 wineserver -w 2>/dev/null || true
+  echo "[030-wine] font substitutions registered"
+
+  # Ship the substitution registry so every prefix a user creates inherits it.
+  install -Dm644 /tmp/fontsub.reg /usr/share/shellwood/wine-fontsub.reg
+
+  # ---- BUILD-TIME VALIDATION --------------------------------------------
+  # Run the PE test binary that ships with the image. If Wine can execute a
+  # real Windows program here, at native speed, then the mechanism is sound.
+  TESTEXE=/usr/share/shellwood/tests/shellwood-wine-test.exe
+  if [ -f "$TESTEXE" ]; then
+    echo "[030-wine] executing PE test binary under Wine"
+    # NOTE: capture to a FILE, never via $( ). Wine leaves wineserver and
+    # winedevice daemons running after the program exits; they inherit stdout,
+    # so a command substitution would keep waiting on the pipe long after the
+    # test itself finished, and the build would hang indefinitely.
+    timeout 240 xvfb-run -a wine "$TESTEXE" >/tmp/winetest.out 2>/tmp/winetest.err </dev/null || true
+    OUT="$(cat /tmp/winetest.out 2>/dev/null)"
+    echo "$OUT" | sed 's/^/[030-wine]   /'
+    if echo "$OUT" | grep -q SHELLWOOD_WINE_OK; then
+      echo "[030-wine] *** WINE EXECUTION VERIFIED AT BUILD TIME ***"
+      echo "pass $(date -Is)" > /var/lib/shellwood-wine-selftest 2>/dev/null || true
+    else
+      echo "[030-wine] !!! wine could not run the test binary"
+      tail -20 /tmp/winetest.err 2>/dev/null | sed 's/^/[030-wine]   /'
+    fi
+  fi
+  # Tear Wine down completely before the prefix is deleted: a surviving
+  # wineserver will otherwise keep respawning children against a prefix that
+  # no longer exists.
+  timeout 30 wineserver -k 2>/dev/null || true
+  sleep 2
+  for p in wineserver64 explorer.exe winedbg wine64 conhost.exe winedevice.exe; do
+    pkill -9 -x "$p" 2>/dev/null || true
+  done
+  sleep 1
+  rm -rf "$TEMPLATE"
+  echo "[030-wine] verification prefix removed (deliberately not shipped)"
+else
+  echo "[030-wine] !!! verification prefix was NOT created"
+  tail -20 /tmp/wineboot.log 2>/dev/null | sed 's/^/[030-wine]   /'
+fi
+unset WINEPREFIX WINEARCH WINEDLLOVERRIDES
+
+# --------------------------------------------------------------- reporting --
+echo "[030-wine] wine version : $(wine --version 2>/dev/null || echo 'NOT FOUND')"
+echo "[030-wine] wine64       : $(command -v wine64 || echo missing)"
+echo "[030-wine] winetricks   : $(winetricks --version 2>/dev/null | head -1 || echo 'NOT FOUND')"
+echo "[030-wine] i386 arch    : $(dpkg --print-foreign-architectures | tr '\n' ' ')"
+echo "[030-wine] q4wine       : $(command -v q4wine || echo missing)"
+echo "[030-wine] playonlinux  : $(command -v playonlinux || echo missing)"
+exit 0

@@ -1,0 +1,66 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Shellwood-Research :: keyboard shortcuts (Spotlight + window snapping) -->
+<channel name="xfce4-keyboard-shortcuts" version="1.0">
+
+  <property name="commands" type="empty">
+    <property name="default" type="empty"/>
+    <property name="custom" type="empty">
+      <property name="override" type="bool" value="true"/>
+
+      <!-- ===== Spotlight-style search: Super+Space ===================== -->
+      <property name="&lt;Super&gt;space"          type="string" value="shellwood-search"/>
+      <!-- Secondary bindings people reach for out of habit -->
+      <property name="&lt;Primary&gt;&lt;Alt&gt;space" type="string" value="shellwood-search"/>
+      <property name="&lt;Super&gt;r"              type="string" value="shellwood-search"/>
+
+      <!-- ===== Window snapping / tiling ================================ -->
+      <property name="&lt;Super&gt;Left"   type="string" value="shellwood-snap left"/>
+      <property name="&lt;Super&gt;Right"  type="string" value="shellwood-snap right"/>
+      <property name="&lt;Super&gt;Up"     type="string" value="shellwood-snap maximize"/>
+      <property name="&lt;Super&gt;Down"   type="string" value="shellwood-snap restore"/>
+      <property name="&lt;Super&gt;KP_Home"      type="string" value="shellwood-snap top-left"/>
+      <property name="&lt;Super&gt;KP_Prior"     type="string" value="shellwood-snap top-right"/>
+      <property name="&lt;Super&gt;KP_End"       type="string" value="shellwood-snap bottom-left"/>
+      <property name="&lt;Super&gt;KP_Next"      type="string" value="shellwood-snap bottom-right"/>
+      <property name="&lt;Super&gt;&lt;Shift&gt;Left"  type="string" value="shellwood-snap third-left"/>
+      <property name="&lt;Super&gt;&lt;Shift&gt;Right" type="string" value="shellwood-snap third-right"/>
+      <property name="&lt;Super&gt;c"     type="string" value="shellwood-snap center"/>
+      <property name="&lt;Super&gt;f"     type="string" value="shellwood-snap maximize"/>
+
+      <!-- ===== Application launchers =================================== -->
+      <property name="&lt;Super&gt;Return"  type="string" value="xfce4-terminal"/>
+      <property name="&lt;Super&gt;e"       type="string" value="thunar"/>
+      <property name="&lt;Super&gt;t"       type="string" value="xfce4-terminal"/>
+      <property name="&lt;Super&gt;l"       type="string" value="light-locker-command -l"/>
+      <property name="&lt;Super&gt;d"       type="string" value="xfconf-query -c xfce4-desktop -p /show-desktop -T"/>
+      <property name="Print"               type="string" value="xfce4-screenshooter"/>
+      <property name="&lt;Shift&gt;Print"   type="string" value="xfce4-screenshooter -r"/>
+      <property name="&lt;Super&gt;&lt;Shift&gt;s" type="string" value="xfce4-screenshooter -r"/>
+      <property name="XF86Search"          type="string" value="shellwood-search"/>
+    </property>
+  </property>
+
+  <property name="xfwm4" type="empty">
+    <property name="default" type="empty"/>
+    <property name="custom" type="empty">
+      <property name="override" type="bool" value="true"/>
+      <!-- macOS-style app switching -->
+      <property name="&lt;Alt&gt;Tab"                 type="string" value="cycle_windows_key"/>
+      <property name="&lt;Alt&gt;&lt;Shift&gt;Tab"     type="string" value="cycle_reverse_windows_key"/>
+      <property name="&lt;Super&gt;Tab"               type="string" value="cycle_windows_key"/>
+      <property name="&lt;Alt&gt;F4"                  type="string" value="close_window_key"/>
+      <property name="&lt;Super&gt;q"                 type="string" value="close_window_key"/>
+      <property name="&lt;Super&gt;m"                 type="string" value="hide_window_key"/>
+      <property name="&lt;Super&gt;&lt;Control&gt;Left"  type="string" value="left_workspace_key"/>
+      <property name="&lt;Super&gt;&lt;Control&gt;Right" type="string" value="right_workspace_key"/>
+      <property name="&lt;Primary&gt;&lt;Alt&gt;Left"    type="string" value="left_workspace_key"/>
+      <property name="&lt;Primary&gt;&lt;Alt&gt;Right"   type="string" value="right_workspace_key"/>
+      <property name="&lt;Super&gt;w"                 type="string" value="workspace_1_key"/>
+    </property>
+  </property>
+
+  <property name="providers" type="array">
+    <value type="string" value="xfwm4"/>
+    <value type="string" value="commands"/>
+  </property>
+</channel>

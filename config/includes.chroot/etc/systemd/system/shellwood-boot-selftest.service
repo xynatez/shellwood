@@ -1,0 +1,13 @@
+[Unit]
+Description=Shellwood boot self-test (validation harness only)
+After=multi-user.target shellwood-autotune.service
+ConditionKernelCommandLine=shellwood.selftest
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/shellwood-boot-selftest --system
+StandardOutput=journal
+TimeoutStartSec=600
+
+[Install]
+WantedBy=multi-user.target

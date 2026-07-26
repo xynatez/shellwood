@@ -1,0 +1,66 @@
+# Shellwood-Research :: 10 - XFCE desktop, X stack and display manager
+# X server
+xserver-xorg
+xserver-xorg-input-libinput
+xserver-xorg-video-all
+xinit
+x11-xserver-utils
+x11-utils
+# Display manager
+lightdm
+lightdm-gtk-greeter
+lightdm-gtk-greeter-settings
+# XFCE core -- deliberately itemised rather than the xfce4 metapackage so the
+# image stays minimal and we control exactly which components ship.
+xfce4-session
+xfwm4
+xfdesktop4
+xfce4-panel
+xfce4-settings
+xfconf
+xfce4-appfinder
+xfce4-terminal
+xfce4-power-manager
+xfce4-screenshooter
+xfce4-notifyd
+xfce4-taskmanager
+xfce4-whiskermenu-plugin
+xfce4-pulseaudio-plugin
+xfce4-clipman-plugin
+xfce4-battery-plugin
+xfce4-systemload-plugin
+xfce4-panel-profiles
+thunar
+thunar-archive-plugin
+thunar-volman
+thunar-media-tags-plugin
+tumbler
+tumbler-plugins-extra
+ristretto
+mousepad
+xarchiver
+galculator
+# Audio
+pipewire
+pipewire-pulse
+pipewire-alsa
+wireplumber
+pavucontrol
+# Fonts
+fonts-inter
+fonts-noto
+fonts-noto-color-emoji
+fonts-firacode
+fonts-liberation
+fonts-dejavu-core
+# Desktop plumbing
+xdg-utils
+xdg-user-dirs
+xdg-user-dirs-gtk
+desktop-file-utils
+shared-mime-info
+menulibre
+mugshot
+gnome-disk-utility
+gparted
+gufw

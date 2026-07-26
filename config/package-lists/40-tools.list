@@ -1,0 +1,31 @@
+# Shellwood-Research :: 40 - Shell, app store, backup, drivers
+# Shell
+zsh
+zsh-common
+zsh-autosuggestions
+zsh-syntax-highlighting
+fzf
+bat
+eza
+ripgrep
+fd-find
+tree
+neofetch
+# Software centre + Flatpak
+flatpak
+gnome-software
+gnome-software-plugin-flatpak
+gnome-packagekit
+packagekit
+# Backup / snapshots
+timeshift
+rsync
+cron
+# Driver management
+ubuntu-drivers-common
+# Web browser.
+# NOTE: Ubuntu's `firefox` and `chromium-browser` packages in noble are snap
+# transitional stubs that pull in snapd -- unacceptable for a lightweight live
+# image. Epiphany is a genuine .deb. Firefox/Chrome/Brave are offered as
+# Flatpaks through the curated Software Centre instead.
+epiphany-browser

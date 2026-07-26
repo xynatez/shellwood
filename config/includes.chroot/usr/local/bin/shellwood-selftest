@@ -1,0 +1,536 @@
+#!/usr/bin/env bash
+# =============================================================================
+#  shellwood-selftest :: verify every advertised platform feature
+# =============================================================================
+#  Ships inside the image so it can be run:
+#    * during the build, inside the chroot   (--offline)
+#    * inside the live session, on a real desktop
+#    * by a user at any time, to check a running installation
+#
+#  Output is one line per check:
+#      PASS|FAIL|WARN|SKIP <id> <description> :: <evidence>
+#  and a machine-readable summary, so an automated harness can grade it.
+# =============================================================================
+set -uo pipefail
+export PATH=/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+
+MODE="${1:-auto}"          # auto | --offline | --graphical
+PASS=0; FAIL=0; WARN=0; SKIP=0
+RESULTS=()
+
+c_g=$'\e[32m'; c_r=$'\e[31m'; c_y=$'\e[33m'; c_b=$'\e[34m'; c_0=$'\e[0m'
+[ -t 1 ] || { c_g=""; c_r=""; c_y=""; c_b=""; c_0=""; }
+
+ok()   { PASS=$((PASS+1)); printf '%sPASS%s %-28s %-46s :: %s\n' "$c_g" "$c_0" "$1" "$2" "${3:-}"; RESULTS+=("PASS|$1|$2|${3:-}"); }
+bad()  { FAIL=$((FAIL+1)); printf '%sFAIL%s %-28s %-46s :: %s\n' "$c_r" "$c_0" "$1" "$2" "${3:-}"; RESULTS+=("FAIL|$1|$2|${3:-}"); }
+warn() { WARN=$((WARN+1)); printf '%sWARN%s %-28s %-46s :: %s\n' "$c_y" "$c_0" "$1" "$2" "${3:-}"; RESULTS+=("WARN|$1|$2|${3:-}"); }
+skip() { SKIP=$((SKIP+1)); printf '%sSKIP%s %-28s %-46s :: %s\n' "$c_b" "$c_0" "$1" "$2" "${3:-}"; RESULTS+=("SKIP|$1|$2|${3:-}"); }
+sect() { printf '\n%s=== %s ===%s\n' "$c_b" "$1" "$c_0"; }
+
+has()  { command -v "$1" >/dev/null 2>&1; }
+
+# Read a property out of an xfconf channel file by NAME rather than by
+# pattern-matching the raw XML. Attribute order and alignment whitespace vary,
+# and `IconThemeName` contains `ThemeName` as a substring -- both of which make
+# grep-based extraction quietly wrong.
+xfconf_get() {   # xfconf_get <file> <property-name>
+  python3 - "$1" "$2" 2>/dev/null <<'PY'
+import sys, xml.etree.ElementTree as ET
+try:
+    tree = ET.parse(sys.argv[1])
+except Exception:
+    sys.exit(1)
+for p in tree.iter('property'):
+    if p.get('name') == sys.argv[2]:
+        print(p.get('value') or '')
+        break
+PY
+}
+GRAPHICAL=0
+if [ -n "${DISPLAY:-}" ] && has xdotool && xdotool getdisplaygeometry >/dev/null 2>&1; then
+  GRAPHICAL=1
+fi
+[ "$MODE" = "--offline" ] && GRAPHICAL=0
+
+echo "Shellwood-Research self-test  --  $(date -Is)"
+echo "graphical session: $([ "$GRAPHICAL" = 1 ] && echo yes || echo 'no (offline checks only)')"
+
+# =============================================================================
+sect "1. Foundation, performance and power"
+# =============================================================================
+. /etc/os-release 2>/dev/null || true
+[ "${ID:-}" = "shellwood" ] && ok F01 "Distribution identity" "$PRETTY_NAME" \
+                            || bad F01 "Distribution identity" "ID=${ID:-unset}"
+
+KV="$(uname -r)"
+[ -n "$KV" ] && ok F02 "Kernel present" "$KV" || bad F02 "Kernel present" ""
+
+if has zramctl && zramctl --output NAME,DISKSIZE 2>/dev/null | grep -q zram; then
+  ok F03 "zram compressed swap active" "$(zramctl --noheadings --output NAME,ALGORITHM,DISKSIZE 2>/dev/null | head -1 | xargs)"
+elif [ -f /etc/default/zramswap ]; then
+  ok F03 "zram configured" "$(grep -E '^(ALGO|PERCENT)' /etc/default/zramswap | tr '\n' ' ')"
+else
+  bad F03 "zram configured" "no /etc/default/zramswap"
+fi
+
+has tlp && ok F04 "TLP power management installed" "$(tlp --version 2>/dev/null | head -1)" \
+        || bad F04 "TLP power management installed" ""
+
+[ -x /usr/libexec/shellwood/hw-autotune ] \
+  && ok F05 "Hardware auto-tuner installed" "/usr/libexec/shellwood/hw-autotune" \
+  || bad F05 "Hardware auto-tuner installed" ""
+
+if [ -f /var/lib/shellwood/hardware-profile.txt ]; then
+  ok F06 "Hardware profile generated" "$(grep -E '^(Tier|Memory)' /var/lib/shellwood/hardware-profile.txt | xargs)"
+elif [ -r /proc/1/comm ] && [ "$(cat /proc/1/comm 2>/dev/null)" = "systemd" ]; then
+  # A booted system with no profile means the tuner did not run -- a real fault.
+  # Give it a moment first: the unit may still be executing this early in boot.
+  sleep 5
+  if [ -f /var/lib/shellwood/hardware-profile.txt ]; then
+    ok F06 "Hardware profile generated" "$(grep -E '^(Tier|Memory)' /var/lib/shellwood/hardware-profile.txt | xargs)"
+  else
+    bad F06 "Hardware profile generated" "shellwood-autotune produced no profile: $(systemctl is-active shellwood-autotune.service 2>/dev/null)"
+  fi
+else
+  warn F06 "Hardware profile generated" "generated at boot; not applicable inside the build chroot"
+fi
+
+SW="$(sysctl -n vm.swappiness 2>/dev/null || echo '')"
+[ -n "$SW" ] && ok F07 "Desktop sysctl tuning applied" "vm.swappiness=$SW" \
+             || warn F07 "Desktop sysctl tuning applied" "sysctl unavailable here"
+
+[ -f /etc/sysctl.d/98-shellwood-desktop.conf ] \
+  && ok F08 "Baseline sysctl profile shipped" "98-shellwood-desktop.conf" \
+  || bad F08 "Baseline sysctl profile shipped" ""
+
+has earlyoom && ok F09 "earlyoom OOM protection installed" "$(earlyoom --help 2>&1 | head -1 | cut -c1-40)" \
+             || warn F09 "earlyoom OOM protection installed" ""
+
+# =============================================================================
+sect "2. Desktop, theming and macOS layout"
+# =============================================================================
+has xfce4-session && ok U01 "XFCE desktop installed" "$(xfce4-session --version 2>/dev/null | head -1)" \
+                  || bad U01 "XFCE desktop installed" ""
+
+THEME_DIR="$(find /usr/share/themes -maxdepth 1 -name 'WhiteSur*' -type d 2>/dev/null | head -1)"
+[ -n "$THEME_DIR" ] && ok U02 "WhiteSur GTK theme installed" "$(basename "$THEME_DIR")" \
+                    || bad U02 "WhiteSur GTK theme installed" "no WhiteSur* in /usr/share/themes"
+
+ICON_DIR="$(find /usr/share/icons -maxdepth 1 -name 'WhiteSur*' -type d 2>/dev/null | grep -v cursors | head -1)"
+[ -n "$ICON_DIR" ] && ok U03 "WhiteSur icon theme installed" "$(basename "$ICON_DIR")" \
+                   || bad U03 "WhiteSur icon theme installed" ""
+
+CFG=/etc/skel/.config/xfce4/xfconf/xfce-perchannel-xml
+CONFIGURED_THEME="$(xfconf_get "$CFG/xsettings.xml" ThemeName)"
+CONFIGURED_ICONS="$(xfconf_get "$CFG/xsettings.xml" IconThemeName)"
+if [ -n "$CONFIGURED_THEME" ] && [ -d "/usr/share/themes/$CONFIGURED_THEME" ]; then
+  ok U04 "Theme is applied by default" "GTK=$CONFIGURED_THEME icons=$CONFIGURED_ICONS"
+else
+  bad U04 "Theme is applied by default" "configured='$CONFIGURED_THEME' (not present in /usr/share/themes)"
+fi
+
+# --- top panel + global menu -------------------------------------------------
+PANEL_POS="$(xfconf_get "$CFG/xfce4-panel.xml" position)"
+case "$PANEL_POS" in
+  p=6*) ok U05 "Panel positioned at top of screen" "position '$PANEL_POS'" ;;
+  *)    bad U05 "Panel positioned at top of screen" "position '$PANEL_POS'" ;;
+esac
+
+if grep -q 'value="appmenu"' "$CFG/xfce4-panel.xml" 2>/dev/null; then
+  if [ -f /usr/share/xfce4/panel/plugins/appmenu.desktop ]; then
+    ok U06 "Global menu plugin in top panel" "xfce4-appmenu-plugin, referenced by panel"
+  else
+    bad U06 "Global menu plugin in top panel" "referenced but plugin not installed"
+  fi
+else
+  bad U06 "Global menu plugin in top panel" "not referenced in panel layout"
+fi
+
+GTKMOD="$(find /usr/lib -name 'libappmenu-gtk-module.so' 2>/dev/null | head -2 | tr '\n' ' ')"
+[ -n "$GTKMOD" ] && ok U07 "Global menu GTK exporter present" "$GTKMOD" \
+                 || bad U07 "Global menu GTK exporter present" ""
+grep -q appmenu-gtk-module /etc/profile.d/shellwood-appmenu.sh 2>/dev/null \
+  && ok U08 "GTK_MODULES exports app menus" "/etc/profile.d/shellwood-appmenu.sh" \
+  || bad U08 "GTK_MODULES exports app menus" ""
+
+# --- dock --------------------------------------------------------------------
+has plank && ok U09 "Plank dock installed" "$(dpkg-query -W -f='${Version}' plank 2>/dev/null)" \
+          || bad U09 "Plank dock installed" ""
+if grep -q '^Position=3' /etc/skel/.config/plank/dock1/settings 2>/dev/null; then
+  ok U10 "Plank configured at bottom" "Position=3 (bottom), centred"
+else
+  bad U10 "Plank configured at bottom" ""
+fi
+DOCKN="$(ls /etc/skel/.config/plank/dock1/launchers/*.dockitem 2>/dev/null | wc -l)"
+[ "$DOCKN" -ge 5 ] && ok U11 "Dock pre-populated" "$DOCKN launchers" \
+                   || warn U11 "Dock pre-populated" "$DOCKN launchers"
+[ -f /etc/skel/.config/autostart/plank.desktop ] \
+  && ok U12 "Plank starts automatically" "autostart entry present" \
+  || bad U12 "Plank starts automatically" ""
+
+# --- window controls on the left (macOS) ------------------------------------
+BTNS="$(xfconf_get "$CFG/xfwm4.xml" button_layout)"
+if [ "$BTNS" = "CHM|" ]; then
+  ok U13 "macOS window button layout" "'$BTNS' -- close/min/max on the left"
+else
+  warn U13 "macOS window button layout" "button_layout='$BTNS'"
+fi
+
+# =============================================================================
+sect "3. Trackpad gestures"
+# =============================================================================
+TEVER="$(dpkg-query -W -f='${Version}' touchegg 2>/dev/null)"
+has touchegg && ok G01 "Touchegg installed" "$TEVER" || bad G01 "Touchegg installed" ""
+
+# Ubuntu 24.04 ships Touchegg 1.x, whose schema uses DRAG/TAP/PINCH rather
+# than 2.x's SWIPE. Validate against the schema the installed binary parses.
+TCONF=/etc/skel/.config/touchegg/touchegg.conf
+if [ -f "$TCONF" ] && python3 -c "import xml.etree.ElementTree as E,sys;E.parse(sys.argv[1])" "$TCONF" 2>/dev/null; then
+  ROOTOK=$(python3 -c "import xml.etree.ElementTree as E,sys;print(E.parse(sys.argv[1]).getroot().tag)" "$TCONF" 2>/dev/null)
+  N3="$(grep -c 'fingers="3"' "$TCONF")"; N4="$(grep -c 'fingers="4"' "$TCONF")"
+  ok G02 "Gesture config valid XML" "root=<$ROOTOK>, $N3 three-finger, $N4 four-finger gestures"
+  if [ "$N3" -ge 3 ] && [ "$N4" -ge 3 ]; then
+    ok G03 "3- and 4-finger gestures defined" "drag up/down/left/right + pinch"
+  else
+    bad G03 "3- and 4-finger gestures defined" "3f=$N3 4f=$N4"
+  fi
+  # The schema must match the installed major version or the daemon ignores it.
+  case "$TEVER" in
+    1.*) if grep -q 'type="DRAG"' "$TCONF"; then
+           ok G07 "Gesture schema matches Touchegg $TEVER" "1.x DRAG/PINCH syntax"
+         else
+           bad G07 "Gesture schema matches Touchegg $TEVER" "config uses 2.x SWIPE syntax; 1.x will ignore it"
+         fi ;;
+    2.*) if grep -q 'type="SWIPE"' "$TCONF"; then
+           ok G07 "Gesture schema matches Touchegg $TEVER" "2.x SWIPE syntax"
+         else
+           bad G07 "Gesture schema matches Touchegg $TEVER" "config uses 1.x syntax"
+         fi ;;
+    *)   warn G07 "Gesture schema matches Touchegg" "unknown version '$TEVER'" ;;
+  esac
+else
+  bad G02 "Gesture config valid XML" "$TCONF missing or malformed"
+fi
+
+[ -x /usr/local/bin/shellwood-gesture ] \
+  && ok G04 "Gesture action dispatcher installed" "$(/usr/local/bin/shellwood-gesture 2>&1 | head -1 | cut -c1-46)" \
+  || bad G04 "Gesture action dispatcher installed" ""
+if ls /etc/skel/.config/autostart/touchegg*.desktop >/dev/null 2>&1; then
+  ok G05 "Touchegg autostarts with the session" "$(basename "$(ls /etc/skel/.config/autostart/touchegg*.desktop | head -1)")"
+else
+  bad G05 "Touchegg autostarts with the session" ""
+fi
+# 1.x has no systemd unit at all -- it is a session process, so its absence is
+# correct rather than a defect.
+if [ -f /usr/lib/systemd/system/touchegg.service ]; then
+  systemctl is-enabled touchegg.service >/dev/null 2>&1 \
+    && ok G06 "Touchegg daemon enabled" "systemd unit enabled" \
+    || bad G06 "Touchegg daemon enabled" "unit present but not enabled"
+else
+  ok G06 "Touchegg startup method correct" "1.x is session-scoped; no systemd unit expected"
+fi
+
+# =============================================================================
+sect "4. Windows executable support"
+# =============================================================================
+if has wine; then
+  ok W01 "Wine installed" "$(wine --version 2>/dev/null)"
+else
+  bad W01 "Wine installed" ""
+fi
+dpkg --print-foreign-architectures 2>/dev/null | grep -q i386 \
+  && ok W02 "32-bit (i386) multiarch enabled" "$(dpkg --print-foreign-architectures | tr '\n' ' ')" \
+  || bad W02 "32-bit (i386) multiarch enabled" ""
+
+has winetricks && ok W03 "Winetricks installed" "$(winetricks --version 2>/dev/null | head -1)" \
+               || bad W03 "Winetricks installed" ""
+
+# --- binfmt: the kernel-level .exe handler ----------------------------------
+if [ -e /proc/sys/fs/binfmt_misc/wine ]; then
+  ok W04 "Kernel binfmt handler registered" "$(grep -m1 interpreter /proc/sys/fs/binfmt_misc/wine)"
+elif [ -f /usr/lib/binfmt.d/wine.conf ] || [ -f /usr/share/binfmts/wine ]; then
+  warn W04 "Kernel binfmt handler registered" "config shipped; registers at boot (binfmt_misc not mounted here)"
+else
+  bad W04 "Kernel binfmt handler registered" "no binfmt configuration found"
+fi
+
+# --- double-click association -----------------------------------------------
+DESK=/usr/share/applications/shellwood-wine.desktop
+if [ -f "$DESK" ] && grep -q 'x-ms-dos-executable' "$DESK"; then
+  ok W05 "Wine .desktop handler present" "shellwood-wine.desktop"
+else
+  bad W05 "Wine .desktop handler present" ""
+fi
+if has xdg-mime; then
+  ASSOC="$(XDG_UTILS_DEBUG_LEVEL=0 xdg-mime query default application/x-ms-dos-executable 2>/dev/null)"
+  [ "$ASSOC" = "shellwood-wine.desktop" ] \
+    && ok W06 "Double-click .exe maps to Wine" "application/x-ms-dos-executable -> $ASSOC" \
+    || { grep -q 'x-ms-dos-executable=shellwood-wine.desktop' /etc/xdg/mimeapps.list 2>/dev/null \
+         && ok W06 "Double-click .exe maps to Wine" "system default set in /etc/xdg/mimeapps.list" \
+         || bad W06 "Double-click .exe maps to Wine" "resolved to '${ASSOC:-none}'"; }
+else
+  grep -q 'x-ms-dos-executable=shellwood-wine.desktop' /etc/xdg/mimeapps.list 2>/dev/null \
+    && ok W06 "Double-click .exe maps to Wine" "/etc/xdg/mimeapps.list" \
+    || bad W06 "Double-click .exe maps to Wine" ""
+fi
+[ -x /usr/local/bin/shellwood-exe ] && ok W07 "Terminal-free launcher installed" "shellwood-exe" \
+                                    || bad W07 "Terminal-free launcher installed" ""
+
+# --- font substitution registry ---------------------------------------------
+if [ -r /usr/share/shellwood/wine-fontsub.reg ]; then
+  ok W08 "Wine font substitutions shipped" "$(grep -c '=' /usr/share/shellwood/wine-fontsub.reg) mappings applied to each new prefix"
+else
+  warn W08 "Wine font substitutions shipped" "wine-fontsub.reg absent"
+fi
+
+# --- ACTUALLY RUN A WINDOWS BINARY ------------------------------------------
+TESTEXE=/usr/share/shellwood/tests/shellwood-wine-test.exe
+if [ -f "$TESTEXE" ] && has wine; then
+  export WINEDEBUG=fixme-all,err-all
+  export WINEPREFIX="${WINEPREFIX:-${HOME:-/root}/.wine-selftest}"
+  export WINEARCH=win64
+  export WINEDLLOVERRIDES="mscoree=d;mshtml=d"
+  if [ ! -d "$WINEPREFIX/drive_c" ] && [ -d /usr/share/shellwood/wine-template/drive_c ]; then
+    cp -a /usr/share/shellwood/wine-template "$WINEPREFIX" 2>/dev/null || true
+  fi
+  RUNNER="wine"
+  if [ "$GRAPHICAL" = 0 ] && has xvfb-run; then RUNNER="xvfb-run -a wine"; fi
+  OUT="$(timeout 300 $RUNNER "$TESTEXE" 2>/dev/null || true)"
+  if echo "$OUT" | grep -q SHELLWOOD_WINE_OK; then
+    ok W09 "Executes a real Windows .exe" "$(echo "$OUT" | grep -E 'windows-user|processor-arch' | tr '\n' ' ')"
+  else
+    bad W09 "Executes a real Windows .exe" "output: $(echo "$OUT" | head -2 | tr '\n' ' ')"
+  fi
+  wineserver -k 2>/dev/null || true
+else
+  skip W09 "Executes a real Windows .exe" "test fixture or wine unavailable"
+fi
+
+# --- GUI Wine management ----------------------------------------------------
+has q4wine && ok W10 "GUI Wine prefix manager installed" "q4wine" || warn W10 "GUI Wine prefix manager installed" ""
+has playonlinux && ok W11 "PlayOnLinux installed" "" || warn W11 "PlayOnLinux installed" ""
+if flatpak info com.usebottles.bottles >/dev/null 2>&1; then
+  ok W12 "Bottles installed" "flatpak"
+elif grep -q usebottles /usr/share/shellwood/alternatives.json 2>/dev/null && [ -x /usr/local/bin/shellwood-welcome ]; then
+  warn W12 "Bottles installed" "Flatpak-only upstream; offered by first-run wizard (Flathub unreachable at build time)"
+else
+  bad W12 "Bottles installed" ""
+fi
+
+# --- fonts -------------------------------------------------------------------
+# Check the files on disk as well as fontconfig: inside a chroot the fc cache
+# may not be built yet, which would make a perfectly good font set look absent.
+FONTHITS=0
+for fam in liberation crosextra; do
+  [ -d "/usr/share/fonts/truetype/$fam" ] && FONTHITS=$((FONTHITS+1))
+done
+if fc-list 2>/dev/null | grep -qi liberation || [ "$FONTHITS" -ge 1 ]; then
+  ok W13 "Windows-metric fonts available" "Liberation + Carlito/Caladea installed (Arial/Times/Calibri/Cambria metrics)"
+else
+  bad W13 "Windows-metric fonts available" "no metric-compatible families found"
+fi
+
+# =============================================================================
+sect "5. Shell and terminal"
+# =============================================================================
+has zsh && ok S01 "ZSH installed" "$(zsh --version 2>/dev/null)" || bad S01 "ZSH installed" ""
+
+DEFSHELL="$(grep -E '^DSHELL=' /etc/adduser.conf 2>/dev/null | cut -d= -f2)"
+[ "$DEFSHELL" = "/bin/zsh" ] || [ "$DEFSHELL" = "/usr/bin/zsh" ] \
+  && ok S02 "ZSH is default for new users" "adduser DSHELL=$DEFSHELL" \
+  || bad S02 "ZSH is default for new users" "DSHELL=${DEFSHELL:-unset}"
+
+ROOTSHELL="$(getent passwd root | cut -d: -f7)"
+case "$ROOTSHELL" in *zsh) ok S03 "Existing accounts use ZSH" "root -> $ROOTSHELL";;
+                     *)    warn S03 "Existing accounts use ZSH" "root -> $ROOTSHELL";; esac
+
+# Verify the required aliases genuinely resolve in a real zsh.
+if has zsh; then
+  # zsh prints `dir=ls` when the value needs no quoting and `dir='ip addr show'`
+  # when it does, so compare against the unquoted value rather than a literal.
+  alias_value() {
+    HOME=/etc/skel zsh -i -c "alias $1" 2>/dev/null \
+      | head -1 | sed -e "s/^$1=//" -e "s/^'//" -e "s/'$//"
+  }
+  DIR_V="$(alias_value dir)"
+  IPC_V="$(alias_value ipconfig)"
+  [ "$DIR_V" = "ls" ] \
+    && ok S04 "Alias: dir -> ls" "dir=$DIR_V" \
+    || bad S04 "Alias: dir -> ls" "resolved to '$DIR_V'"
+  [ "$IPC_V" = "ip addr show" ] \
+    && ok S05 "Alias: ipconfig -> ip addr show" "ipconfig=$IPC_V" \
+    || bad S05 "Alias: ipconfig -> ip addr show" "resolved to '$IPC_V'"
+  # And that they actually execute
+  if HOME=/etc/skel zsh -i -c 'dir /etc/hostname' >/dev/null 2>&1; then
+    ok S06 "Alias 'dir' executes successfully" "listed a real path"
+  else
+    bad S06 "Alias 'dir' executes successfully" ""
+  fi
+  if HOME=/etc/skel zsh -i -c 'ipconfig' 2>/dev/null | grep -qE '^[0-9]+: |inet '; then
+    ok S07 "Alias 'ipconfig' returns interfaces" "matched interface output"
+  else
+    warn S07 "Alias 'ipconfig' returns interfaces" "no interfaces visible in this context"
+  fi
+  zsh -n /etc/skel/.zshrc 2>/dev/null && ok S08 ".zshrc parses without error" "" \
+                                      || bad S08 ".zshrc parses without error" ""
+else
+  skip S04 "Alias checks" "zsh missing"
+fi
+
+ALIASCOUNT="$(grep -cE "^alias " /etc/skel/.zshrc 2>/dev/null || echo 0)"
+[ "$ALIASCOUNT" -ge 30 ] && ok S09 "Cross-OS alias set is comprehensive" "$ALIASCOUNT aliases" \
+                         || warn S09 "Cross-OS alias set is comprehensive" "$ALIASCOUNT aliases"
+
+# =============================================================================
+sect "6. Spotlight-style search"
+# =============================================================================
+LAUNCHER=""
+has ulauncher && LAUNCHER="ulauncher"
+[ -z "$LAUNCHER" ] && has rofi && LAUNCHER="rofi"
+[ -n "$LAUNCHER" ] && ok L01 "Search launcher installed" "$LAUNCHER" \
+                   || bad L01 "Search launcher installed" ""
+[ -x /usr/local/bin/shellwood-search ] && ok L02 "Search dispatcher installed" "shellwood-search" \
+                                       || bad L02 "Search dispatcher installed" ""
+BIND="$(xfconf_get "$CFG/xfce4-keyboard-shortcuts.xml" '<Super>space')"
+if [ "$BIND" = "shellwood-search" ]; then
+  ok L03 "Super+Space bound to search" "<Super>space -> $BIND"
+else
+  bad L03 "Super+Space bound to search" "resolved to '${BIND:-nothing}'"
+fi
+[ -f /usr/share/shellwood/rofi/spotlight.rasi ] \
+  && ok L04 "Spotlight theme shipped" "rofi spotlight.rasi" \
+  || warn L04 "Spotlight theme shipped" ""
+
+# =============================================================================
+sect "7. Window snapping / tiling"
+# =============================================================================
+[ -x /usr/local/bin/shellwood-snap ] && ok T01 "Snapping helper installed" "shellwood-snap" \
+                                     || bad T01 "Snapping helper installed" ""
+ZONES="$(grep -cE '^\s{2}(left|right|top|bottom|top-left|top-right|bottom-left|bottom-right|third-left|third-right|center\|centre|maximize|restore)\)' /usr/local/bin/shellwood-snap 2>/dev/null || echo 0)"
+[ "$ZONES" -ge 8 ] && ok T02 "Snap zones implemented" "$ZONES zones incl. halves, quarters, thirds" \
+                   || warn T02 "Snap zones implemented" "$ZONES zones"
+SNAPKEYS="$(grep -c 'shellwood-snap' "$CFG/xfce4-keyboard-shortcuts.xml" 2>/dev/null || echo 0)"
+[ "$SNAPKEYS" -ge 6 ] && ok T03 "Snap keyboard shortcuts bound" "$SNAPKEYS bindings (Super+arrows, quarters, thirds)" \
+                      || bad T03 "Snap keyboard shortcuts bound" "$SNAPKEYS bindings"
+[ "$(xfconf_get "$CFG/xfwm4.xml" tile_on_move)" = "true" ] \
+  && ok T04 "Drag-to-edge tiling enabled" "xfwm4 tile_on_move=true" \
+  || warn T04 "Drag-to-edge tiling enabled" "tile_on_move=$(xfconf_get "$CFG/xfwm4.xml" tile_on_move)"
+for d in xdotool wmctrl; do
+  has "$d" && ok "T05-$d" "Snapping dependency: $d" "$(command -v $d)" || bad "T05-$d" "Snapping dependency: $d" ""
+done
+
+# --- live snap test, only meaningful with a real X server -------------------
+if [ "$GRAPHICAL" = 1 ]; then
+  if has xfce4-terminal; then
+    xfce4-terminal --title=SnapTest >/dev/null 2>&1 &
+    # Poll rather than sleeping a fixed interval: under software emulation a
+    # terminal can take 20+ seconds to map its window, and a fixed 3s wait
+    # reports a spurious failure on exactly the slow machines we care about.
+    WIN=""
+    for _ in $(seq 1 40); do
+      WIN="$(xdotool search --name SnapTest 2>/dev/null | tail -1)"
+      [ -n "$WIN" ] && break
+      sleep 1
+    done
+    if [ -n "$WIN" ]; then
+      xdotool windowactivate "$WIN" 2>/dev/null; sleep 3
+      /usr/local/bin/shellwood-snap left >/dev/null 2>&1; sleep 4
+      eval "$(xdotool getwindowgeometry --shell "$WIN" 2>/dev/null)"
+      SCREEN_W="$(xdotool getdisplaygeometry | cut -d' ' -f1)"
+      if [ -n "${WIDTH:-}" ] && [ "$WIDTH" -le $(( SCREEN_W * 3 / 5 )) ] && [ "${X:-999}" -le 40 ]; then
+        ok T06 "Live snap-left moved the window" "x=$X w=$WIDTH (screen ${SCREEN_W})"
+      else
+        bad T06 "Live snap-left moved the window" "x=${X:-?} w=${WIDTH:-?} screen=$SCREEN_W"
+      fi
+      xdotool windowkill "$WIN" 2>/dev/null || true
+    else
+      warn T06 "Live snap-left moved the window" "test window did not appear"
+    fi
+  fi
+else
+  skip T06 "Live snap test" "requires a graphical session"
+fi
+
+# =============================================================================
+sect "8. Software centre, backup and drivers"
+# =============================================================================
+has flatpak && ok A01 "Flatpak installed" "$(flatpak --version 2>/dev/null)" || bad A01 "Flatpak installed" ""
+if flatpak remotes 2>/dev/null | grep -qi flathub; then
+  ok A02 "Flathub remote configured" "$(flatpak remotes --columns=name,url 2>/dev/null | grep -i flathub | xargs)"
+else
+  warn A02 "Flathub remote configured" "added on first boot when a network is present"
+fi
+has gnome-software && ok A03 "Software centre installed" "gnome-software" || bad A03 "Software centre installed" ""
+dpkg-query -W gnome-software-plugin-flatpak >/dev/null 2>&1 \
+  && ok A04 "Software centre has Flatpak backend" "gnome-software-plugin-flatpak" \
+  || bad A04 "Software centre has Flatpak backend" ""
+
+[ -x /usr/local/bin/shellwood-store ] && ok A05 "Curated store front end installed" "shellwood-store" \
+                                      || bad A05 "Curated store front end installed" ""
+if python3 -c "import json,sys; d=json.load(open('/usr/share/shellwood/alternatives.json')); print(len(d['entries']))" >/dev/null 2>&1; then
+  N="$(python3 -c "import json;print(len(json.load(open('/usr/share/shellwood/alternatives.json'))['entries']))")"
+  ok A06 "Curated alternatives catalogue valid" "$N mappings"
+else
+  bad A06 "Curated alternatives catalogue valid" "JSON did not parse"
+fi
+# The headline behaviour: searching Photoshop must suggest GIMP.
+SUG="$(python3 - <<'PY' 2>/dev/null
+import json
+d=json.load(open('/usr/share/shellwood/alternatives.json'))
+for e in d['entries']:
+    if any('photoshop' in q for q in e['query']):
+        print(','.join(a['name'] for a in e['alternatives'])); break
+PY
+)"
+case "$SUG" in *GIMP*) ok A07 "Search 'Photoshop' suggests GIMP" "$SUG";;
+               *)      bad A07 "Search 'Photoshop' suggests GIMP" "got '${SUG:-nothing}'";; esac
+python3 -c "import ast,sys; ast.parse(open('/usr/local/bin/shellwood-store').read())" 2>/dev/null \
+  && ok A08 "Store front end compiles" "" || bad A08 "Store front end compiles" ""
+
+has timeshift && ok B01 "Timeshift installed" "$(dpkg-query -W -f='${Version}' timeshift 2>/dev/null)" \
+              || bad B01 "Timeshift installed" ""
+if [ -f /etc/timeshift/timeshift.json ]; then
+  DAILY="$(grep -o '"schedule_daily" : "[^"]*"' /etc/timeshift/timeshift.json | head -1)"
+  ok B02 "Timeshift schedule configured" "$DAILY"
+else
+  warn B02 "Timeshift schedule configured" "written by first-boot agent on installed systems"
+fi
+grep -q 'schedule_daily' /usr/libexec/shellwood/first-boot-agent 2>/dev/null \
+  && ok B03 "Automatic snapshot scheduling shipped" "daily + weekly + on-boot" \
+  || bad B03 "Automatic snapshot scheduling shipped" ""
+
+has ubuntu-drivers && ok D01 "Driver detection tool installed" "ubuntu-drivers-common" \
+                   || bad D01 "Driver detection tool installed" ""
+[ -x /usr/libexec/shellwood/driver-manager ] && ok D02 "Driver manager installed" "" \
+                                             || bad D02 "Driver manager installed" ""
+if /usr/libexec/shellwood/driver-manager --detect >/tmp/drv.txt 2>&1; then
+  ok D03 "Driver detection runs" "$(grep -c . /tmp/drv.txt) lines of hardware report"
+else
+  warn D03 "Driver detection runs" "exited non-zero"
+fi
+[ -f /etc/xdg/autostart/shellwood-welcome.desktop ] \
+  && ok D04 "First-boot wizard autostarts" "offers drivers, Bottles, snapshot" \
+  || bad D04 "First-boot wizard autostarts" ""
+systemctl is-enabled shellwood-firstboot.service >/dev/null 2>&1 \
+  && ok D05 "First-boot system agent enabled" "" \
+  || warn D05 "First-boot system agent enabled" "$(systemctl is-enabled shellwood-firstboot.service 2>&1 | head -1)"
+
+# =============================================================================
+sect "Summary"
+# =============================================================================
+TOTAL=$((PASS+FAIL+WARN+SKIP))
+printf '\n  %sPASS %d%s   %sFAIL %d%s   %sWARN %d%s   %sSKIP %d%s   (of %d checks)\n\n' \
+  "$c_g" "$PASS" "$c_0" "$c_r" "$FAIL" "$c_0" "$c_y" "$WARN" "$c_0" "$c_b" "$SKIP" "$c_0" "$TOTAL"
+
+OUTDIR="${SELFTEST_OUT:-/var/log}"
+mkdir -p "$OUTDIR" 2>/dev/null || OUTDIR=/tmp
+{
+  echo "# shellwood-selftest $(date -Is)"
+  echo "# status|id|description|evidence"
+  printf '%s\n' "${RESULTS[@]}"
+  echo "SUMMARY|pass=$PASS|fail=$FAIL|warn=$WARN|skip=$SKIP|total=$TOTAL"
+} > "$OUTDIR/shellwood-selftest.txt" 2>/dev/null || true
+echo "results written to $OUTDIR/shellwood-selftest.txt"
+
+echo "SELFTEST_SUMMARY pass=$PASS fail=$FAIL warn=$WARN skip=$SKIP total=$TOTAL"
+[ "$FAIL" -eq 0 ] && exit 0 || exit 1

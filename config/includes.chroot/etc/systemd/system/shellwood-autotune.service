@@ -1,0 +1,22 @@
+[Unit]
+Description=Shellwood hardware detection and performance tuning
+Documentation=file:///usr/libexec/shellwood/hw-autotune
+DefaultDependencies=no
+# Must run early enough that /etc/default/zramswap and the sysctl drop-in are
+# already written when the units that read them start, but late enough that
+# the root filesystem is writable.
+After=local-fs.target systemd-modules-load.service
+Before=zramswap.service sysinit.target display-manager.service
+ConditionPathExists=/usr/libexec/shellwood/hw-autotune
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/libexec/shellwood/hw-autotune
+StandardOutput=journal
+# Hardware probing (lspci, dmidecode, lsblk) is slow under emulation and on
+# old spinning disks; a tight timeout here marks a healthy run as failed.
+TimeoutStartSec=180
+
+[Install]
+WantedBy=sysinit.target

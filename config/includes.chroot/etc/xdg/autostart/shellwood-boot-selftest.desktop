@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Shellwood boot self-test
+Comment=Runs only when the kernel cmdline requests it; inert otherwise
+Exec=/usr/local/bin/shellwood-boot-selftest --session
+TryExec=/usr/local/bin/shellwood-boot-selftest
+Terminal=false
+NoDisplay=true
+X-GNOME-Autostart-Delay=10
+OnlyShowIn=XFCE;

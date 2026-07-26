@@ -1,0 +1,20 @@
+[Default Applications]
+application/x-ms-dos-executable=shellwood-wine.desktop
+application/x-msdownload=shellwood-wine.desktop
+application/vnd.microsoft.portable-executable=shellwood-wine.desktop
+application/x-msdos-program=shellwood-wine.desktop
+application/x-msi=shellwood-wine.desktop
+application/x-ms-shortcut=shellwood-wine.desktop
+application/x-bat=shellwood-wine.desktop
+inode/directory=thunar.desktop
+text/plain=mousepad.desktop
+text/html=epiphany.desktop
+x-scheme-handler/http=epiphany.desktop
+x-scheme-handler/https=epiphany.desktop
+image/png=ristretto.desktop
+image/jpeg=ristretto.desktop
+application/pdf=org.gnome.Evince.desktop
+
+[Added Associations]
+application/x-ms-dos-executable=shellwood-wine.desktop;q4wine.desktop;
+application/x-msi=shellwood-wine.desktop;

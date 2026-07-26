@@ -1,0 +1,15 @@
+[Unit]
+Description=Shellwood first boot configuration
+After=local-fs.target network.target
+Before=display-manager.service
+ConditionPathExists=!/var/lib/shellwood/.first-boot-done
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/libexec/shellwood/first-boot-agent
+StandardOutput=journal
+TimeoutStartSec=180
+
+[Install]
+WantedBy=multi-user.target

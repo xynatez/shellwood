@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Shellwood Software
+GenericName=Software Centre
+Comment=Find Linux replacements for the apps you already know
+Exec=shellwood-store
+TryExec=shellwood-store
+Icon=system-software-install
+Terminal=false
+StartupNotify=true
+Categories=System;PackageManager;GTK;
+Keywords=store;software;install;app;flatpak;photoshop;office;alternative;

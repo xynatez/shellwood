@@ -1,0 +1,118 @@
+#!/usr/bin/env bash
+# =============================================================================
+#  shellwood-welcome :: first-run setup wizard
+# =============================================================================
+#  Runs once, on the first graphical login. Handles the things that genuinely
+#  require either a network connection or a user decision, and therefore
+#  cannot be baked into the ISO:
+#
+#    * proprietary GPU / Wi-Fi drivers   (needs the real hardware)
+#    * Bottles                            (ships Flatpak-only upstream)
+#    * Winetricks runtimes                (large, licence-gated downloads)
+#    * the first Timeshift snapshot       (needs the installed root fs)
+#
+#  Everything here is optional and re-runnable: `shellwood-welcome --force`.
+# =============================================================================
+set -uo pipefail
+
+MARKER="${XDG_CONFIG_HOME:-$HOME/.config}/shellwood/.welcome-done"
+mkdir -p "$(dirname "$MARKER")"
+
+[ "${1:-}" = "--force" ] || [ ! -f "$MARKER" ] || exit 0
+command -v zenity >/dev/null || exit 0
+
+# Live sessions are transient -- nothing installed there survives, so the
+# wizard only nags on a real installation.
+if [ -d /run/live ] || grep -qs 'boot=casper' /proc/cmdline; then
+  IS_LIVE=1
+else
+  IS_LIVE=0
+fi
+
+net_up() { ping -c1 -W2 1.1.1.1 >/dev/null 2>&1 || ping -c1 -W2 8.8.8.8 >/dev/null 2>&1; }
+
+# ---------------------------------------------------------------- greeting --
+zenity --info --width=560 --title="Welcome to Shellwood-Research" \
+  --icon-name=distributor-logo-shellwood \
+  --text="<span size='x-large'><b>Welcome to Shellwood-Research</b></span>
+
+A lightweight desktop with the polish of macOS and the ability to run Windows programs.
+
+A few quick things:
+  •  <b>Super + Space</b> opens search
+  •  <b>Super + ← / →</b> snaps windows
+  •  Double-click any <b>.exe</b> to run it
+  •  Three-finger swipes move between spaces
+
+This wizard will offer a handful of optional extras.$([ "$IS_LIVE" = 1 ] && printf '\n\n<i>You are in a live session — changes will not persist until you install.</i>')" \
+  2>/dev/null || { touch "$MARKER"; exit 0; }
+
+# ------------------------------------------------------------ choose tasks --
+CHOICES="$(zenity --list --checklist --width=640 --height=420 \
+  --title="Shellwood — optional setup" \
+  --text="Choose what you would like to set up now:" \
+  --column="" --column="Task" --column="Why" \
+  TRUE  "drivers"    "Detect and install proprietary GPU / Wi-Fi drivers" \
+  TRUE  "flathub"    "Enable Flathub so the Software centre has a full catalogue" \
+  TRUE  "bottles"    "Install Bottles — graphical manager for Windows apps" \
+  FALSE "winetricks" "Download common Windows runtimes (fonts, .NET, VC++)" \
+  $([ "$IS_LIVE" = 0 ] && echo 'TRUE "timeshift" "Create your first system snapshot"') \
+  --separator=" " 2>/dev/null)" || CHOICES=""
+
+[ -z "$CHOICES" ] && { touch "$MARKER"; exit 0; }
+
+run_task() { # run_task <title> <command...>
+  local title="$1"; shift
+  ( "$@" >>"$HOME/.cache/shellwood-welcome.log" 2>&1; echo 100 ) |
+    zenity --progress --pulsate --auto-close --no-cancel --width=480 \
+           --title="Shellwood setup" --text="$title" 2>/dev/null
+}
+
+NEED_NET=0
+case "$CHOICES" in *flathub*|*bottles*|*winetricks*|*drivers*) NEED_NET=1 ;; esac
+if [ "$NEED_NET" = 1 ] && ! net_up; then
+  zenity --warning --width=480 --title="Shellwood setup" \
+    --text="<b>No internet connection detected.</b>\n\nThese steps need to download software. Connect to a network and run <tt>shellwood-welcome --force</tt> when you are ready." 2>/dev/null
+  exit 0
+fi
+
+# ------------------------------------------------------------------ tasks ---
+case "$CHOICES" in *drivers*)
+  /usr/libexec/shellwood/driver-manager --gui
+;; esac
+
+case "$CHOICES" in *flathub*)
+  run_task "Enabling the Flathub application catalogue…" \
+    flatpak remote-add --if-not-exists --user flathub \
+      https://dl.flathub.org/repo/flathub.flatpakrepo
+;; esac
+
+case "$CHOICES" in *bottles*)
+  # Bottles is published by its developers as a Flatpak only; there is no
+  # upstream .deb. This is why it is installed here rather than baked in.
+  run_task "Installing Bottles…" \
+    flatpak install -y --user flathub com.usebottles.bottles
+  if flatpak info com.usebottles.bottles >/dev/null 2>&1; then
+    zenity --info --width=460 --title="Shellwood setup" \
+      --text="<b>Bottles installed.</b>\n\nFind it in the menu, or run <tt>flatpak run com.usebottles.bottles</tt>." 2>/dev/null
+  else
+    zenity --warning --width=520 --title="Shellwood setup" \
+      --text="Bottles could not be installed right now.\n\nQ4Wine and PlayOnLinux are already installed and provide the same prefix-management features offline." 2>/dev/null
+  fi
+;; esac
+
+case "$CHOICES" in *winetricks*)
+  run_task "Downloading Windows runtimes (this can take a while)…" \
+    env WINEPREFIX="$HOME/.wine" winetricks -q corefonts vcrun2019 dotnet48
+;; esac
+
+case "$CHOICES" in *timeshift*)
+  run_task "Creating your first system snapshot…" \
+    pkexec timeshift --create --comments "Shellwood first boot" --tags D
+;; esac
+
+touch "$MARKER"
+
+zenity --info --width=500 --title="Shellwood-Research" \
+  --text="<b>Setup complete.</b>\n\nYou can re-open this wizard any time with:\n<tt>shellwood-welcome --force</tt>" 2>/dev/null
+exit 0

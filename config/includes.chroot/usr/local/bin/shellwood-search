@@ -1,0 +1,42 @@
+#!/usr/bin/env bash
+# =============================================================================
+#  shellwood-search :: the Spotlight key (Super+Space)
+# =============================================================================
+#  Dispatches to the best launcher actually present on the system:
+#     1. Ulauncher  -- richest: apps, files, calculator, extensions
+#     2. rofi       -- always available, themed to look like Spotlight
+#     3. xfce4-appfinder -- last-resort fallback shipped with XFCE
+#
+#  Binding a *dispatcher* rather than a specific binary means the Super+Space
+#  contract holds even if one launcher fails to start, which is exactly the
+#  kind of breakage that makes a custom desktop feel unfinished.
+# =============================================================================
+set -uo pipefail
+has() { command -v "$1" >/dev/null 2>&1; }
+
+# ---------------------------------------------------------------- Ulauncher --
+if has ulauncher; then
+  # Ulauncher 6 is a GApplication that is DBus-activated: `ulauncher toggle`
+  # starts the daemon on first use all by itself, so there is no need to
+  # pre-launch it or to pass the 5.x flags (--hide-window, --no-window-shadow),
+  # which were removed.
+  ulauncher toggle >/dev/null 2>&1 && exit 0
+  # Older 5.x layout
+  has ulauncher-toggle && ulauncher-toggle >/dev/null 2>&1 && exit 0
+  gapplication action io.ulauncher.Ulauncher toggle-window >/dev/null 2>&1 && exit 0
+fi
+
+# --------------------------------------------------------------------- rofi --
+if has rofi; then
+  THEME=/usr/share/shellwood/rofi/spotlight.rasi
+  if [ -r "$THEME" ]; then
+    exec rofi -show drun -modes "drun,run,filebrowser,window" -theme "$THEME"
+  fi
+  exec rofi -show drun -modes "drun,run,window"
+fi
+
+# ---------------------------------------------------------------- appfinder --
+has xfce4-appfinder && exec xfce4-appfinder
+
+echo "shellwood-search: no launcher available" >&2
+exit 1

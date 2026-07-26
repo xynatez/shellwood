@@ -1,0 +1,111 @@
+#!/usr/bin/env bash
+# =============================================================================
+#  shellwood driver-manager :: detect and offer proprietary drivers
+# =============================================================================
+#  Wraps ubuntu-drivers-common. Two modes:
+#
+#    --detect   machine-readable list of recommended drivers (no GUI, no root
+#               changes). Used by the first-boot wizard and by validation.
+#    --install  install the recommended set (requires root).
+#    --gui      zenity front end: shows what was found, asks, then installs.
+#
+#  Wi-Fi firmware is handled alongside GPU drivers because on older laptops
+#  that is the difference between having a network and not having one.
+# =============================================================================
+set -uo pipefail
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+MODE="${1:---detect}"
+
+# The system-wide report lives under /var/lib, but detection is deliberately
+# runnable by an ordinary user (the self-test and the first-run wizard both do
+# it). /var/lib/shellwood is root-owned, so fall back to a user-writable path
+# rather than failing on the redirect.
+STATE=/var/lib/shellwood
+if ! mkdir -p "$STATE" 2>/dev/null || [ ! -w "$STATE" ]; then
+  STATE="${XDG_CACHE_HOME:-${HOME:-/tmp}/.cache}/shellwood"
+  mkdir -p "$STATE" 2>/dev/null || STATE=/tmp
+fi
+
+have() { command -v "$1" >/dev/null 2>&1; }
+
+detect() {
+  echo "# Shellwood driver detection -- $(date -Is)"
+  echo
+  echo "## Graphics hardware"
+  lspci -nn 2>/dev/null | grep -iE 'vga|3d controller|display' | sed 's/^/  /' || echo "  (none)"
+  echo
+  echo "## Network hardware"
+  lspci -nn 2>/dev/null | grep -iE 'network|ethernet' | sed 's/^/  /' || echo "  (none)"
+  echo
+  echo "## Recommended drivers"
+  if have ubuntu-drivers; then
+    # `ubuntu-drivers list` prints one candidate per line; the recommended one
+    # is marked in `devices` output.
+    ubuntu-drivers list 2>/dev/null | sed 's/^/  /' || echo "  (none found)"
+  else
+    echo "  ubuntu-drivers-common is not installed"
+  fi
+  echo
+  echo "## Missing firmware reported by the kernel"
+  journalctl -b -p warning --no-pager 2>/dev/null \
+    | grep -iE 'firmware.*(failed|missing|direct loading)' \
+    | sed -E 's/.*(firmware[^ ]*).*/  \1/' | sort -u | head -20 \
+    || echo "  (none)"
+}
+
+recommended_packages() {
+  have ubuntu-drivers || return 0
+  ubuntu-drivers list 2>/dev/null \
+    | sed 's/,.*//' \
+    | grep -E '^[a-z0-9][a-z0-9.+-]*$' || true
+}
+
+case "$MODE" in
+  --detect)
+    # `detect` ends in pipelines whose greps legitimately match nothing on
+    # hardware that needs no extra drivers. Under `set -o pipefail` that would
+    # make a perfectly healthy report exit non-zero, so the status is pinned.
+    detect > "$STATE/driver-report.txt" 2>&1 || true
+    cat "$STATE/driver-report.txt"
+    exit 0
+    ;;
+
+  --install)
+    [ "$(id -u)" -eq 0 ] || { echo "must be run as root" >&2; exit 1; }
+    if have ubuntu-drivers; then
+      echo "Installing recommended drivers…"
+      ubuntu-drivers install 2>&1 | tee -a "$STATE/driver-install.log"
+    else
+      echo "ubuntu-drivers-common not available" >&2; exit 1
+    fi
+    # Firmware for Wi-Fi/Bluetooth that Ubuntu ships but does not always pull in
+    apt-get install -y --no-install-recommends \
+      linux-firmware firmware-sof-signed 2>&1 | tail -3 \
+      || true
+    touch "$STATE/.drivers-installed"
+    ;;
+
+  --gui)
+    have zenity || { echo "zenity required for --gui" >&2; exit 1; }
+    REPORT="$(detect)"
+    LIST="$(recommended_packages | paste -sd', ' -)"
+    if [ -z "$LIST" ]; then
+      zenity --info --width=520 --title="Shellwood Driver Manager" \
+        --text="<b>No proprietary drivers are needed.</b>\n\nYour hardware is fully supported by the drivers already included in Shellwood-Research." 2>/dev/null
+      exit 0
+    fi
+    if zenity --question --width=560 --title="Shellwood Driver Manager" \
+        --ok-label="Install drivers" --cancel-label="Not now" \
+        --text="<b>Additional drivers are available for your hardware.</b>\n\n<tt>${LIST}</tt>\n\nInstalling them usually improves graphics performance, power usage and Wi-Fi reliability. You can change this later in Shellwood Software." 2>/dev/null; then
+      ( pkexec /usr/libexec/shellwood/driver-manager --install ) |
+        zenity --progress --pulsate --auto-close --no-cancel --width=460 \
+          --title="Shellwood Driver Manager" \
+          --text="Installing drivers…" 2>/dev/null
+      zenity --info --width=480 --title="Shellwood Driver Manager" \
+        --text="Driver installation finished.\n\nPlease restart to load the new drivers." 2>/dev/null
+    fi
+    ;;
+
+  *)
+    echo "usage: driver-manager [--detect|--install|--gui]" >&2; exit 2 ;;
+esac
