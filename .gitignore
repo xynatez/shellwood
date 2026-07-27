@@ -2,6 +2,14 @@ build/
 out/
 assets/
 logs/
-*.iso
 *.pyc
 __pycache__/
+
+# A reassembled ISO must never be committed -- it is 2.1 GB and GitHub rejects
+# any single file over 100 MB. The release image ships as 95 MB chunks under
+# parts/ instead, with the checksums join.sh verifies them against.
+# Note this is deliberately NOT a bare `*.iso` rule: that also matches
+# SHA256SUMS.iso, which is exactly the file the verification needs.
+*.iso
+!SHA256SUMS.iso
+!SHA256SUMS.parts
