@@ -180,9 +180,9 @@ def main():
 
     parts = [f"""<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Shellwood-Research 1.0 — Validation Report</title><style>{css}</style></head>
+<title>Shellwood-Research 1.1 — Validation Report</title><style>{css}</style></head>
 <body><div class="wrap">
-<h1>Shellwood-Research 1.0 &ldquo;Sequoia&rdquo;</h1>
+<h1>Shellwood-Research 1.1 &ldquo;Sequoia&rdquo;</h1>
 <p class="sub">Build &amp; validation report — every result below was read back from a
 booted virtual machine or from the ISO itself.</p>
 
@@ -212,7 +212,7 @@ booted virtual machine or from the ISO itself.</p>
     parts.append("""
 <h2>What the warnings mean</h2>
 <div class="note">
-<p>Four checks report <span class="badge warn">WARN</span> in the booted VM. None of
+<p>Three checks report <span class="badge warn">WARN</span> in the booted VM. None of
 them is a defect in the image; each is a consequence of the environment the
 build and the test ran in. They are listed here rather than buried, because a
 report that showed only green would be less useful.</p>
@@ -235,12 +235,59 @@ report that showed only green would be less useful.</p>
         snapshotted.</td>
     <td>Correct behaviour. The scheduling logic (daily + weekly + on-boot, with excludes)
         is present and runs on an installed system.</td></tr>
-<tr><td class="id">D03</td>
-    <td>Driver detection returns non-zero when invoked by an unprivileged desktop user in
-        the live session.</td>
-    <td>Detection itself works — the same check passes when run as root earlier in the
-        boot, and the report it produces is complete. The driver manager, its GUI, the
-        first-run offer and <code>ubuntu-drivers</code> integration all pass.</td></tr>
+</tbody></table>
+
+<h3>Defects found during 1.1 validation, and fixed</h3>
+<p class="sub">Listed because they were real, and because the fix is the interesting
+part. Each was found by looking at what the booted machine actually did, not by
+reading the source.</p>
+<table><thead><tr><th>Symptom</th><th>Root cause</th><th>Fix</th></tr></thead><tbody>
+<tr><td>An empty, nameless document icon labelled
+        <code>calamares-install-debia…</code> sat on the live desktop next to the
+        branded installer icon.</td>
+    <td><code>calamares-settings-debian</code> autostarts
+        <code>add-calamares-desktop-icon</code> in every session. The build deletes
+        the upstream <code>calamares-install-debian.desktop</code> to replace it with a
+        branded one, so that script's <code>cp</code> fails — but it ends with an
+        unconditional <code>touch ~/Desktop/calamares-install-debian.desktop</code>,
+        which still succeeds and creates a zero-byte file.</td>
+    <td>Remove the autostart entry and the helper script in
+        <code>060-services.chroot</code>, not just the launcher it copies.</td></tr>
+<tr><td><code>/etc/os-release</code>, <code>/etc/issue</code> and the motd all said
+        <b>1.0</b> inside an image whose ISO, volume label and <code>.disk/info</code>
+        said <b>1.1</b>.</td>
+    <td><code>inchroot()</code> runs <code>env -i</code>, so hooks inherit nothing and
+        the branding hook had the version hardcoded. It then drifted from
+        <code>DISTRO_VERSION</code> at the top of <code>build.sh</code>.</td>
+    <td><code>stage_hooks</code> now writes the build identity to
+        <code>/tmp/shellwood-build-env</code> and the hook sources it; the motd reads
+        <code>/etc/os-release</code> at display time so it cannot disagree.</td></tr>
+<tr><td>D03 (driver detection) warned in the graphical phase but passed in the system
+        phase of the same boot.</td>
+    <td>The check wrote to a fixed <code>/tmp/drv.txt</code>. The root run created it;
+        the later unprivileged run could not overwrite it, so the redirect — not the
+        detection — failed.</td>
+    <td>Use <code>mktemp</code> per run. The self-test also now checks that its own log
+        destination is writable instead of printing <em>Permission denied</em>.</td></tr>
+<tr><td>A stray 2.8&nbsp;MB <code>falkon_…deb</code> sat at the root of the shipped
+        filesystem.</td>
+    <td>A manually fetched package had been left in
+        <code>config/includes.chroot/</code>, whose entire tree is overlaid verbatim
+        onto <code>/</code>.</td>
+    <td>Removed from the source tree and from the rootfs, and the image rebuilt.</td></tr>
+<tr><td>The build aborted with <em>&ldquo;/proc is missing from the squashfs&rdquo;</em>
+        on an image that was in fact correct.</td>
+    <td>The verification piped <code>unsquashfs -l</code> into <code>grep -q</code> once
+        per directory. <code>grep -q</code> exits on its first match, sending SIGPIPE to
+        <code>unsquashfs</code>; under <code>set -o pipefail</code> the pipeline returns
+        141 and the check reports a failure that never happened.</td>
+    <td>List the archive once into a temporary file and match against that.</td></tr>
+<tr><td><code>apt-get autoremove</code> in <code>stage_finalize</code>.</td>
+    <td>The package set is itemised rather than pulled in by metapackages, so apt sees
+        most of the desktop as orphaned. An earlier build silently lost
+        <code>xfce4-session</code> and <code>x11-xserver-utils</code> to this line.</td>
+    <td>Removed. Unwanted packages are purged by name, and the 227-package manifest is
+        now verified <em>twice</em> — before and after the cleanup.</td></tr>
 </tbody></table>
 
 <h2>Build environment constraints</h2>

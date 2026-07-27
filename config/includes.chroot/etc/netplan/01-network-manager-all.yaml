@@ -1,0 +1,4 @@
+# Shellwood-Research :: seluruh perangkat dirender oleh NetworkManager.
+network:
+  version: 2
+  renderer: NetworkManager

@@ -8,5 +8,5 @@ TryExec=shellwood-store
 Icon=system-software-install
 Terminal=false
 StartupNotify=true
-Categories=System;PackageManager;GTK;
+Categories=Settings;PackageManager;GTK;
 Keywords=store;software;install;app;flatpak;photoshop;office;alternative;

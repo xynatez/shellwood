@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Pasang Google Chrome
+GenericName=Pemasang Browser
+Comment=Unduh dan pasang Google Chrome resmi dari Google (perlu internet)
+Exec=shellwood-install-chrome
+TryExec=shellwood-install-chrome
+Icon=web-browser
+Terminal=false
+Categories=Network;WebBrowser;
+Keywords=chrome;google;browser;peramban;

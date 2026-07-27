@@ -44,36 +44,77 @@ if [ -f /usr/share/backgrounds/xfce/xfce-verticals.png ]; then
 fi
 
 # ---- Plymouth boot splash ---------------------------------------------------
-if command -v plymouth-set-default-theme >/dev/null 2>&1; then
-  plymouth-set-default-theme spinner >/dev/null 2>&1 || true
-  # Drop the logo into the spinner theme so the boot animation is branded
-  for p in /usr/share/plymouth/themes/spinner; do
-    [ -d "$p" ] || continue
-    if command -v rsvg-convert >/dev/null 2>&1; then
-      rsvg-convert -w 128 -h 128 "$SVG" -o "$p/watermark.png" 2>/dev/null || true
-    elif command -v convert >/dev/null 2>&1; then
-      convert -background none -resize 128x128 "$SVG" "$p/watermark.png" 2>/dev/null || true
-    fi
-  done
+# Tema animasi Shellwood (60 frame) di-overlay lewat includes.chroot. Di sini
+# tema itu didaftarkan dan dijadikan bawaan.
+THEME_DIR=/usr/share/plymouth/themes/shellwood
+if [ -f "$THEME_DIR/shellwood.plymouth" ]; then
+  NFRAMES=$(ls "$THEME_DIR"/anim-*.png 2>/dev/null | wc -l)
+  echo "[050-branding] tema plymouth Shellwood: $NFRAMES frame"
+
+  # update-alternatives adalah mekanisme resmi Debian untuk memilih tema.
+  update-alternatives --install /usr/share/plymouth/themes/default.plymouth \
+    default.plymouth "$THEME_DIR/shellwood.plymouth" 200 >/dev/null 2>&1 || true
+  update-alternatives --set default.plymouth \
+    "$THEME_DIR/shellwood.plymouth" >/dev/null 2>&1 || true
+
+  if command -v plymouth-set-default-theme >/dev/null 2>&1; then
+    plymouth-set-default-theme shellwood >/dev/null 2>&1 || true
+  fi
+
+  # plymouthd membaca Theme= dari plymouthd.conf lebih dulu, baru jatuh ke
+  # alternatif default.plymouth. Mengandalkan alternatif saja membuat
+  # `plymouth-set-default-theme` (tanpa argumen) tidak melaporkan apa pun, dan
+  # hook initramfs bisa menyalin tema yang salah. Tulis keduanya.
+  mkdir -p /etc/plymouth
+  cat > /etc/plymouth/plymouthd.conf <<'PCONF'
+[Daemon]
+Theme=shellwood
+ShowDelay=0
+DeviceTimeout=8
+PCONF
+
+  # Sumber kebenaran sebenarnya adalah ke mana default.plymouth menunjuk.
+  RESOLVED="$(readlink -f /usr/share/plymouth/themes/default.plymouth 2>/dev/null || echo '')"
+  case "$RESOLVED" in
+    */shellwood/shellwood.plymouth) ACTIVE=shellwood ;;
+    *) ACTIVE="$(plymouth-set-default-theme 2>/dev/null || echo '?')" ;;
+  esac
+  if [ "$ACTIVE" = "shellwood" ]; then
+    echo "[050-branding] tema boot aktif: $ACTIVE"
+  else
+    echo "[050-branding] PERINGATAN tema boot justru '$ACTIVE', bukan shellwood"
+  fi
   cp "$SVG" /usr/share/plymouth/shellwood-logo.svg 2>/dev/null || true
-  echo "[050-branding] plymouth theme set"
+else
+  echo "[050-branding] aset tema plymouth tidak ada, memakai spinner"
+  command -v plymouth-set-default-theme >/dev/null 2>&1 && \
+    plymouth-set-default-theme spinner >/dev/null 2>&1 || true
 fi
 
 # ---- os identity ------------------------------------------------------------
 # Written here rather than only in build.sh's finalize stage so that the
 # in-chroot self-test, which runs at the end of the hook chain, sees the real
 # distribution identity instead of the Ubuntu base's.
-cat > /etc/os-release <<'EOF'
-PRETTY_NAME="Shellwood-Research 1.0 (Sequoia)"
-NAME="Shellwood-Research"
-VERSION_ID="1.0"
-VERSION="1.0 (Sequoia)"
-VERSION_CODENAME=sequoia
+# build.sh drops the real build identity here; falling back to a hardcoded
+# string is what let /etc/os-release drift to "1.0" in an image whose ISO was
+# labelled 1.1.
+DISTRO_NAME="Shellwood-Research"; DISTRO_VERSION="1.1"
+DISTRO_CODENAME="Sequoia";        BASE_SUITE="noble"
+# shellcheck disable=SC1091
+[ -r /tmp/shellwood-build-env ] && . /tmp/shellwood-build-env
+LOWER_CODENAME="$(echo "$DISTRO_CODENAME" | tr '[:upper:]' '[:lower:]')"
+
+cat > /etc/os-release <<EOF
+PRETTY_NAME="${DISTRO_NAME} ${DISTRO_VERSION} (${DISTRO_CODENAME})"
+NAME="${DISTRO_NAME}"
+VERSION_ID="${DISTRO_VERSION}"
+VERSION="${DISTRO_VERSION} (${DISTRO_CODENAME})"
+VERSION_CODENAME=${LOWER_CODENAME}
 ID=shellwood
 ID_LIKE="ubuntu debian"
-HOME_URL="https://example.invalid/shellwood"
-SUPPORT_URL="https://example.invalid/shellwood/support"
-UBUNTU_CODENAME=noble
+HOME_URL="https://github.com/xynatez/shellwood"
+SUPPORT_URL="https://github.com/xynatez/shellwood/issues"
+UBUNTU_CODENAME=${BASE_SUITE}
 EOF
 # /usr/lib/os-release is the canonical location and /etc/os-release the
 # compatibility symlink. Linking them the other way round (or twice) creates
@@ -82,19 +123,22 @@ rm -f /usr/lib/os-release
 cp /etc/os-release /usr/lib/os-release
 
 # ---- lsb / motd -------------------------------------------------------------
-cat > /etc/lsb-release <<'EOF'
-DISTRIB_ID=Shellwood-Research
-DISTRIB_RELEASE=1.0
-DISTRIB_CODENAME=sequoia
-DISTRIB_DESCRIPTION="Shellwood-Research 1.0 (Sequoia)"
+cat > /etc/lsb-release <<EOF
+DISTRIB_ID=${DISTRO_NAME}
+DISTRIB_RELEASE=${DISTRO_VERSION}
+DISTRIB_CODENAME=${LOWER_CODENAME}
+DISTRIB_DESCRIPTION="${DISTRO_NAME} ${DISTRO_VERSION} (${DISTRO_CODENAME})"
 EOF
 
 rm -f /etc/update-motd.d/10-help-text /etc/update-motd.d/50-motd-news 2>/dev/null || true
+# The motd reads /etc/os-release at display time rather than baking the version
+# in, so it can never disagree with the rest of the system.
 cat > /etc/update-motd.d/00-shellwood <<'MOTD'
 #!/bin/sh
-printf '\n  Shellwood-Research 1.0 "Sequoia"\n'
+. /etc/os-release 2>/dev/null || PRETTY_NAME="Shellwood-Research"
+printf '\n  %s\n' "$PRETTY_NAME"
 printf '  Super+Space search  ·  Super+Arrows snap  ·  double-click .exe to run\n'
-printf '  Software centre: shellwood-store        Snapshots: timeshift\n\n'
+printf '  Ghostlink kirim berkas  ·  Software centre: shellwood-store  ·  Snapshots: timeshift\n\n'
 MOTD
 chmod +x /etc/update-motd.d/00-shellwood
 

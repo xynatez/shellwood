@@ -1,0 +1,220 @@
+#!/usr/bin/env python3
+# =============================================================================
+#  Shellwood Apps  --  daftar semua aplikasi yang terpasang
+# =============================================================================
+#  Menu aplikasi bawaan XFCE menyembunyikan banyak hal: entri ber-NoDisplay
+#  tidak muncul, dan pengelompokannya mengikuti kategori freedesktop yang
+#  kadang membingungkan. Jendela ini menampilkan apa saja yang benar-benar ada
+#  di sistem, dikelompokkan, bisa dicari, dan bisa langsung dijalankan.
+# =============================================================================
+import gi
+gi.require_version("Gtk", "3.0")
+from gi.repository import Gtk, Gio, GLib, Gdk
+
+import os
+import subprocess
+
+# Kategori freedesktop dipetakan ke nama yang lebih mudah dimengerti.
+CATEGORY_MAP = [
+    ("AudioVideo",   "Multimedia"),
+    ("Audio",        "Multimedia"),
+    ("Video",        "Multimedia"),
+    ("Development",  "Pemrograman"),
+    ("Education",    "Edukasi"),
+    ("Game",         "Permainan"),
+    ("Graphics",     "Grafis"),
+    ("Network",      "Internet"),
+    ("Office",       "Perkantoran"),
+    ("Science",      "Sains"),
+    ("Settings",     "Pengaturan"),
+    ("System",       "Sistem"),
+    ("Utility",      "Perkakas"),
+    ("Emulator",     "Windows & Emulator"),
+]
+FALLBACK_CATEGORY = "Lainnya"
+
+
+def categorise(app):
+    cats = app.get_categories() or ""
+    parts = [c for c in cats.split(";") if c]
+    for key, label in CATEGORY_MAP:
+        if key in parts:
+            return label
+    return FALLBACK_CATEGORY
+
+
+class AppsWindow(Gtk.Window):
+    def __init__(self):
+        super().__init__(title="Shellwood Apps")
+        self.set_default_size(940, 660)
+        self.set_icon_name("view-grid")
+
+        self.apps = self.load_apps()
+
+        outer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        self.add(outer)
+
+        hb = Gtk.HeaderBar(show_close_button=True)
+        hb.props.title = "Aplikasi Terpasang"
+        hb.props.subtitle = f"{len(self.apps)} aplikasi"
+        self.set_titlebar(hb)
+
+        store_btn = Gtk.Button(label="Cari aplikasi baru…")
+        store_btn.set_tooltip_text("Buka Shellwood Software")
+        store_btn.connect("clicked", lambda _b: self.spawn(["shellwood-store"]))
+        hb.pack_end(store_btn)
+
+        # ---- pencarian -------------------------------------------------------
+        top = Gtk.Box(spacing=8)
+        top.set_margin_top(12); top.set_margin_bottom(8)
+        top.set_margin_start(14); top.set_margin_end(14)
+        self.search = Gtk.SearchEntry()
+        self.search.set_placeholder_text("Ketik nama aplikasi…")
+        self.search.connect("search-changed", lambda _e: self.refresh())
+        self.search.set_hexpand(True)
+        top.pack_start(self.search, True, True, 0)
+
+        self.cat_combo = Gtk.ComboBoxText()
+        self.cat_combo.append_text("Semua kategori")
+        for label in sorted({categorise(a) for a in self.apps}):
+            self.cat_combo.append_text(label)
+        self.cat_combo.set_active(0)
+        self.cat_combo.connect("changed", lambda _c: self.refresh())
+        top.pack_start(self.cat_combo, False, False, 0)
+        outer.pack_start(top, False, False, 0)
+
+        # ---- daftar ----------------------------------------------------------
+        scroller = Gtk.ScrolledWindow()
+        scroller.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        self.list_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        self.list_box.set_margin_start(14); self.list_box.set_margin_end(14)
+        self.list_box.set_margin_bottom(14)
+        scroller.add(self.list_box)
+        outer.pack_start(scroller, True, True, 0)
+
+        self.count_label = Gtk.Label(xalign=0.0)
+        self.count_label.set_margin_start(16); self.count_label.set_margin_bottom(8)
+        outer.pack_start(self.count_label, False, False, 0)
+
+        self.refresh()
+        self.connect("destroy", Gtk.main_quit)
+
+    # ------------------------------------------------------------- data -----
+    def load_apps(self):
+        seen, out = set(), []
+        for app in Gio.AppInfo.get_all():
+            if not isinstance(app, Gio.DesktopAppInfo):
+                continue
+            exe = app.get_executable()
+            if not exe:
+                continue
+            ident = app.get_id() or app.get_name()
+            if ident in seen:
+                continue
+            seen.add(ident)
+            out.append(app)
+        out.sort(key=lambda a: (a.get_name() or "").lower())
+        return out
+
+    # ----------------------------------------------------------- tampilan ---
+    def refresh(self):
+        for c in self.list_box.get_children():
+            self.list_box.remove(c)
+
+        q = self.search.get_text().strip().lower()
+        wanted = self.cat_combo.get_active_text()
+        if wanted == "Semua kategori":
+            wanted = None
+
+        groups = {}
+        for app in self.apps:
+            cat = categorise(app)
+            if wanted and cat != wanted:
+                continue
+            if q:
+                hay = " ".join(filter(None, [
+                    app.get_name(), app.get_description(),
+                    app.get_generic_name(), app.get_executable(),
+                    app.get_string("Keywords") or "",
+                ])).lower()
+                if q not in hay:
+                    continue
+            groups.setdefault(cat, []).append(app)
+
+        total = sum(len(v) for v in groups.values())
+        for cat in sorted(groups):
+            hdr = Gtk.Label(xalign=0.0)
+            hdr.set_markup(
+                f"<span size='small' weight='bold' foreground='#6E6E73'>"
+                f"{GLib.markup_escape_text(cat.upper())}  ·  {len(groups[cat])}</span>")
+            hdr.set_margin_top(14); hdr.set_margin_bottom(4)
+            self.list_box.pack_start(hdr, False, False, 0)
+            for app in groups[cat]:
+                self.list_box.pack_start(self.build_row(app), False, False, 0)
+
+        if total == 0:
+            empty = Gtk.Label()
+            empty.set_markup("<span foreground='#6E6E73'>Tidak ada aplikasi yang cocok.</span>")
+            empty.set_margin_top(40)
+            self.list_box.pack_start(empty, False, False, 0)
+
+        self.count_label.set_markup(
+            f"<span size='small' foreground='#6E6E73'>Menampilkan {total} dari "
+            f"{len(self.apps)} aplikasi</span>")
+        self.list_box.show_all()
+
+    def build_row(self, app):
+        btn = Gtk.Button()
+        btn.set_relief(Gtk.ReliefStyle.NONE)
+        btn.connect("clicked", lambda _b, a=app: self.launch(a))
+
+        row = Gtk.Box(spacing=12)
+        row.set_margin_top(4); row.set_margin_bottom(4)
+        row.set_margin_start(6); row.set_margin_end(6)
+
+        icon = Gtk.Image.new_from_gicon(app.get_icon() or Gio.ThemedIcon(name="application-x-executable"),
+                                        Gtk.IconSize.DND)
+        icon.set_pixel_size(36)
+        row.pack_start(icon, False, False, 0)
+
+        text = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1)
+        name = Gtk.Label(xalign=0.0)
+        name.set_markup(f"<b>{GLib.markup_escape_text(app.get_name() or '')}</b>")
+        text.pack_start(name, False, False, 0)
+
+        desc = app.get_description() or app.get_generic_name() or app.get_executable() or ""
+        d = Gtk.Label(xalign=0.0, wrap=True, ellipsize=3)
+        d.set_markup(f"<span size='small' foreground='#6E6E73'>"
+                     f"{GLib.markup_escape_text(desc[:110])}</span>")
+        text.pack_start(d, False, False, 0)
+        row.pack_start(text, True, True, 0)
+
+        btn.add(row)
+        return btn
+
+    # -------------------------------------------------------------- aksi ----
+    def launch(self, app):
+        try:
+            app.launch(None, None)
+        except GLib.Error as exc:
+            self.count_label.set_markup(
+                f"<span size='small' foreground='#e5534b'>Gagal menjalankan "
+                f"{GLib.markup_escape_text(app.get_name() or '')}: "
+                f"{GLib.markup_escape_text(exc.message)}</span>")
+
+    def spawn(self, argv):
+        try:
+            subprocess.Popen(argv, start_new_session=True,
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except OSError:
+            pass
+
+
+def main():
+    win = AppsWindow()
+    win.show_all()
+    Gtk.main()
+
+
+if __name__ == "__main__":
+    main()

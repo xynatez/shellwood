@@ -7,5 +7,5 @@ Exec=/usr/libexec/shellwood/driver-manager --gui
 TryExec=/usr/libexec/shellwood/driver-manager
 Icon=cpu
 Terminal=false
-Categories=System;Settings;HardwareSettings;
+Categories=Settings;HardwareSettings;
 Keywords=driver;nvidia;gpu;wifi;firmware;hardware;

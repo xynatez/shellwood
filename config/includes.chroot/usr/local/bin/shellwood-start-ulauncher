@@ -1,0 +1,6 @@
+#!/bin/sh
+# Menyalakan daemon Ulauncher bila ada. Dijadikan skrip terpisah karena
+# spesifikasi desktop entry melarang karakter seperti ' dan > pada kunci Exec;
+# menaruh shell one-liner di sana membuat berkasnya tidak sah.
+command -v ulauncher >/dev/null 2>&1 || exit 0
+exec ulauncher start

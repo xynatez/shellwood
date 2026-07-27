@@ -1,0 +1,36 @@
+# Shellwood-Research :: 80 - Bluetooth, browser, dan perkakas desktop tambahan
+
+# --- Bluetooth ---------------------------------------------------------------
+# blueman menyediakan applet baki sistem dan manajer perangkat; tanpa itu
+# Bluetooth hanya bisa lewat baris perintah.
+bluez
+bluez-tools
+blueman
+libspa-0.2-bluetooth
+gnome-bluetooth-sendto
+
+# --- Browser -----------------------------------------------------------------
+# Google Chrome tidak dapat dibundel: paket .deb resminya hanya tersedia dari
+# dl.google.com, yang tidak dapat dijangkau jaringan build ini, dan lisensinya
+# melarang redistribusi. Falkon memakai QtWebEngine -- mesin Chromium yang sama
+# dengan Chrome -- sehingga situs yang butuh Chromium tetap berjalan, dan
+# pemasang satu-klik menyediakan Chrome asli begitu pengguna punya internet.
+falkon
+
+# --- Tampilan / resolusi -----------------------------------------------------
+# xfce4-display-settings ada di dalam xfce4-settings; arandr adalah cadangan
+# ringan yang berguna saat pengaturan XFCE bermasalah.
+arandr
+x11-xserver-utils
+read-edid
+
+# --- Ghostlink ---------------------------------------------------------------
+python3-qrcode
+python3-netifaces
+python3-pil
+qrencode
+
+# --- Plymouth ----------------------------------------------------------------
+plymouth
+plymouth-label
+plymouth-themes

@@ -1,0 +1,156 @@
+# =============================================================================
+#  Shellwood-Research :: tema boot Plymouth
+# =============================================================================
+#  60 frame, sumber 20 FPS, loop mulus. Plymouth memanggil callback refresh
+#  jauh lebih sering daripada 20 kali per detik, jadi frame hanya dimajukan
+#  setelah sejumlah refresh berlalu -- kalau tidak, animasi 3 detik akan habis
+#  dalam waktu kurang dari satu detik.
+#
+#  Menangani juga:
+#    * layar kata sandi untuk disk terenkripsi (tanpa ini, sistem terenkripsi
+#      akan tampak menggantung karena promptnya tidak pernah terlihat);
+#    * pesan sistem selama boot;
+#    * mode shutdown/reboot.
+# =============================================================================
+
+# ---------------------------------------------------------------- konstanta --
+FRAME_COUNT = 60;
+REFRESH_PER_FRAME = 2;      # ~50 Hz refresh / 2 = ~25 FPS, mendekati 20 FPS asli
+
+# ------------------------------------------------------------------ latar ----
+# Hitam pekat: frame animasinya sendiri sudah gelap, jadi tidak ada kedipan
+# terang saat peralihan dari framebuffer firmware.
+Window.SetBackgroundTopColor(0.02, 0.02, 0.03);
+Window.SetBackgroundBottomColor(0.02, 0.02, 0.03);
+
+screen_width = Window.GetWidth();
+screen_height = Window.GetHeight();
+
+# ------------------------------------------------------------- muat frame ----
+# Bahasa skrip Plymouth tidak punya pemformat string bergaya printf, jadi nol
+# di depan disusun manual. Memakai StringFormat() di sini akan membuat tema
+# gagal dimuat tanpa pesan kesalahan yang jelas -- splash-nya cuma hilang.
+fun PadName(i) {
+    if (i < 10) {
+        return "anim-00" + i + ".png";
+    }
+    if (i < 100) {
+        return "anim-0" + i + ".png";
+    }
+    return "anim-" + i + ".png";
+}
+
+for (i = 0; i < FRAME_COUNT; i++) {
+    frames[i] = Image(PadName(i));
+}
+
+# Skala frame agar pas di layar apa pun tanpa merusak rasio aspek.
+frame_w = frames[0].GetWidth();
+frame_h = frames[0].GetHeight();
+
+scale_w = screen_width / frame_w;
+scale_h = screen_height / frame_h;
+scale = scale_w;
+if (scale_h < scale_w) {
+    scale = scale_h;
+}
+# Jangan perbesar melebihi 1.5x supaya tidak terlihat pecah di layar besar.
+if (scale > 1.5) {
+    scale = 1.5;
+}
+
+target_w = frame_w * scale;
+target_h = frame_h * scale;
+
+for (i = 0; i < FRAME_COUNT; i++) {
+    scaled[i] = frames[i].Scale(target_w, target_h);
+}
+
+sprite = Sprite();
+sprite.SetX((screen_width - target_w) / 2);
+sprite.SetY((screen_height - target_h) / 2);
+sprite.SetImage(scaled[0]);
+sprite.SetZ(0);
+
+# ------------------------------------------------------------- teks status ---
+status_sprite = Sprite();
+status_sprite.SetZ(10);
+
+fun ShowStatus(text) {
+    if (text == "") {
+        status_sprite.SetOpacity(0);
+        return;
+    }
+    img = Image.Text(text, 0.75, 0.80, 0.78);
+    status_sprite.SetImage(img);
+    status_sprite.SetX((screen_width - img.GetWidth()) / 2);
+    status_sprite.SetY(screen_height - (screen_height / 8));
+    status_sprite.SetOpacity(1);
+}
+
+# ------------------------------------------------------------- animasi -------
+frame_index = 0;
+tick = 0;
+
+fun RefreshCallback() {
+    tick++;
+    if (tick >= REFRESH_PER_FRAME) {
+        tick = 0;
+        frame_index++;
+        if (frame_index >= FRAME_COUNT) {
+            frame_index = 0;          # loop mulus
+        }
+        sprite.SetImage(scaled[frame_index]);
+    }
+}
+Plymouth.SetRefreshFunction(RefreshCallback);
+
+# ------------------------------------------------- prompt kata sandi (LUKS) --
+# Tanpa bagian ini, sistem dengan disk terenkripsi akan tampak menggantung:
+# animasinya berjalan terus sementara prompt yang menunggu input tidak terlihat.
+prompt_sprite = Sprite();
+prompt_sprite.SetZ(20);
+
+fun DisplayQuestionCallback(prompt, entry) {
+    img = Image.Text(prompt, 0.85, 0.90, 0.88);
+    prompt_sprite.SetImage(img);
+    prompt_sprite.SetX((screen_width - img.GetWidth()) / 2);
+    prompt_sprite.SetY(screen_height / 2 + target_h / 2 + 30);
+    prompt_sprite.SetOpacity(1);
+}
+
+fun DisplayPasswordCallback(prompt, bullets) {
+    text = prompt;
+    if (text == "") {
+        text = "Kata sandi:";
+    }
+    dots = "";
+    for (i = 0; i < bullets; i++) {
+        dots = dots + "*";
+    }
+    img = Image.Text(text + "  " + dots, 0.85, 0.90, 0.88);
+    prompt_sprite.SetImage(img);
+    prompt_sprite.SetX((screen_width - img.GetWidth()) / 2);
+    prompt_sprite.SetY(screen_height / 2 + target_h / 2 + 30);
+    prompt_sprite.SetOpacity(1);
+}
+
+fun DisplayNormalCallback() {
+    prompt_sprite.SetOpacity(0);
+}
+
+Plymouth.SetDisplayQuestionFunction(DisplayQuestionCallback);
+Plymouth.SetDisplayPasswordFunction(DisplayPasswordCallback);
+Plymouth.SetDisplayNormalFunction(DisplayNormalCallback);
+
+# --------------------------------------------------------------- pesan -------
+fun MessageCallback(text) {
+    ShowStatus(text);
+}
+Plymouth.SetMessageFunction(MessageCallback);
+
+# ------------------------------------------------------------- shutdown ------
+fun QuitCallback() {
+    sprite.SetOpacity(1);
+}
+Plymouth.SetQuitFunction(QuitCallback);

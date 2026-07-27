@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=Ghostlink
+GenericName=Kirim berkas ke perangkat lain
+Comment=Seret berkas ke sini, pindai QR code, terkirim lewat Wi-Fi lokal tanpa kuota
+Exec=shellwood-ghostlink %F
+TryExec=shellwood-ghostlink
+Icon=network-transmit-receive
+Terminal=false
+StartupNotify=true
+Categories=Network;
+Keywords=kirim;transfer;file;berkas;qr;wifi;hp;android;share;p2p;
+MimeType=application/octet-stream;

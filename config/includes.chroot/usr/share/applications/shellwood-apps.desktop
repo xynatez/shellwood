@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Shellwood Apps
+GenericName=Daftar Aplikasi
+Comment=Lihat semua aplikasi yang terpasang, dikelompokkan per kategori
+Exec=shellwood-apps
+TryExec=shellwood-apps
+Icon=view-grid
+Terminal=false
+StartupNotify=true
+Categories=Utility;
+Keywords=aplikasi;apps;daftar;menu;program;list;

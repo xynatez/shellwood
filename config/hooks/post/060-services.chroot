@@ -149,6 +149,15 @@ EOF
            /usr/share/applications/calamares.desktop; do
     [ -e "$f" ] && rm -f "$f"
   done
+  # calamares-settings-debian also autostarts /usr/bin/add-calamares-desktop-icon
+  # in every session. That script ends with an unconditional
+  #     touch ~/Desktop/calamares-install-debian.desktop
+  # so once the launcher above is deleted the copy fails but the touch still
+  # succeeds, leaving an EMPTY file on the desktop that xfdesktop draws as a
+  # nameless text document. Disable the autostart entry as well; the branded
+  # /etc/skel/Desktop/shellwood-install.desktop below replaces it.
+  rm -f /etc/xdg/autostart/calamares-desktop-icon.desktop
+  rm -f /usr/bin/add-calamares-desktop-icon
   mkdir -p /etc/skel/Desktop
   cp /usr/share/applications/shellwood-install.desktop /etc/skel/Desktop/ 2>/dev/null || true
   chmod +x /etc/skel/Desktop/shellwood-install.desktop 2>/dev/null || true
@@ -164,6 +173,47 @@ if command -v flatpak >/dev/null; then
     && echo "[060-services] flathub remote added" \
     || echo "[060-services] flathub remote deferred to first boot (no network in build)"
 fi
+
+# ---- Jaringan ---------------------------------------------------------------
+# Netralkan berkas bawaan Ubuntu yang membuat NetworkManager mengabaikan
+# ethernet. Ubuntu Desktop menimpanya dengan berkas kosong; kita lakukan hal
+# yang sama, dan /etc/NetworkManager/conf.d/99-shellwood-manage-all.conf
+# menjadi lapis kedua yang tetap berlaku bila paket network-manager diperbarui.
+GMD=/usr/lib/NetworkManager/conf.d/10-globally-managed-devices.conf
+if [ -f "$GMD" ] && grep -q 'unmanaged-devices=\*' "$GMD"; then
+  : > "$GMD"
+  echo "[060-services] NetworkManager: 10-globally-managed-devices.conf dikosongkan"
+fi
+# /etc/resolv.conf statis peninggalan debootstrap menghalangi NM menulis DNS.
+if [ -f /etc/resolv.conf ] && [ ! -L /etc/resolv.conf ]; then
+  printf '# Ditulis ulang oleh NetworkManager saat koneksi aktif.\nnameserver 1.1.1.1\nnameserver 8.8.8.8\n' > /etc/resolv.conf
+fi
+echo "[060-services] konfigurasi jaringan diterapkan"
+
+# ---- Bluetooth --------------------------------------------------------------
+en bluetooth.service
+# blueman-applet memberi ikon Bluetooth di baki panel dan dialog pemasangan
+# perangkat. Tanpa itu Bluetooth hanya bisa lewat baris perintah.
+if [ -f /usr/share/applications/blueman-manager.desktop ]; then
+  cat > /etc/skel/.config/autostart/blueman.desktop <<'BEOF'
+[Desktop Entry]
+Type=Application
+Name=Bluetooth
+Comment=Applet Bluetooth di baki panel
+Exec=blueman-applet
+TryExec=blueman-applet
+Icon=bluetooth
+Terminal=false
+X-GNOME-Autostart-enabled=true
+X-GNOME-Autostart-Delay=7
+OnlyShowIn=XFCE;
+BEOF
+  echo "[060-services] applet Bluetooth diaktifkan"
+fi
+# Audio Bluetooth lewat PipeWire
+[ -f /usr/lib/x86_64-linux-gnu/spa-0.2/bluez5/libspa-bluez5.so ] \
+  && echo "[060-services] dukungan audio Bluetooth (PipeWire) ada" \
+  || echo "[060-services] catatan: plugin audio Bluetooth PipeWire tidak ditemukan"
 
 echo "[060-services] done"
 exit 0

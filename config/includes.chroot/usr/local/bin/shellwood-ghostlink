@@ -1,0 +1,495 @@
+#!/usr/bin/env python3
+# =============================================================================
+#  Ghostlink  --  kirim berkas ke perangkat apa pun lewat jaringan lokal
+# =============================================================================
+#  Seret berkas ke jendela ini (atau ke ikonnya di dock), lalu sebuah QR code
+#  muncul. Perangkat lain memindai QR itu dan berkasnya langsung terunduh.
+#
+#  Kenapa gratis dan tanpa kuota:
+#
+#    * Berkas TIDAK diunggah ke mana pun. Komputer ini sendiri yang menjadi
+#      server HTTP sementara, dan perangkat tujuan mengambil berkasnya langsung
+#      lewat alamat IP lokal (contoh http://192.168.1.55:8421/...).
+#    * Lalu lintasnya tidak pernah keluar dari jaringan lokal, sehingga tidak
+#      memakai kuota internet dan kecepatannya setara Wi-Fi lokal -- biasanya
+#      jauh lebih cepat daripada mengirim lewat aplikasi chat.
+#    * Tidak ada server sewaan, tidak ada akun, tidak ada API berbayar.
+#
+#  Batas yang jujur: kedua perangkat harus berada di jaringan yang sama
+#  (Wi-Fi/LAN/hotspot yang sama). Ghostlink tidak bisa menembus jaringan yang
+#  berbeda tanpa server perantara, dan itu memang tidak dilakukan di sini.
+#
+#  Keamanan: setiap berbagi memakai token acak pada URL-nya, hanya berlaku
+#  selama jendela terbuka, dan berhenti sendiri setelah tenggat waktu.
+# =============================================================================
+import gi
+gi.require_version("Gtk", "3.0")
+gi.require_version("Gdk", "3.0")
+from gi.repository import Gtk, Gdk, GLib, GdkPixbuf
+
+import html
+import http.server
+import io
+import mimetypes
+import os
+import secrets
+import socket
+import socketserver
+import threading
+import time
+import urllib.parse
+
+APP_NAME = "Ghostlink"
+DEFAULT_TIMEOUT_MIN = 30
+PORT_RANGE = (8400, 8500)
+
+
+# --------------------------------------------------------------- jaringan ---
+def local_ip():
+    """Alamat IP komputer ini di jaringan lokal.
+
+    Memakai trik soket UDP: tidak ada paket yang benar-benar dikirim, tetapi
+    kernel memilih antarmuka yang akan dipakai untuk keluar, sehingga kita
+    mendapat IP yang memang bisa dihubungi perangkat lain -- bukan 127.0.0.1.
+    """
+    for probe in ("192.168.1.1", "8.8.8.8", "1.1.1.1"):
+        try:
+            s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            s.settimeout(0.4)
+            s.connect((probe, 80))
+            ip = s.getsockname()[0]
+            s.close()
+            if ip and not ip.startswith("127."):
+                return ip
+        except OSError:
+            continue
+    # Cadangan: telusuri antarmuka secara langsung.
+    try:
+        import netifaces
+        for iface in netifaces.interfaces():
+            if iface.startswith(("lo", "docker", "veth", "br-")):
+                continue
+            addrs = netifaces.ifaddresses(iface).get(netifaces.AF_INET, [])
+            for a in addrs:
+                ip = a.get("addr", "")
+                if ip and not ip.startswith("127."):
+                    return ip
+    except Exception:                                    # noqa: BLE001
+        pass
+    return None
+
+
+def free_port():
+    for port in range(*PORT_RANGE):
+        try:
+            s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            s.bind(("0.0.0.0", port))
+            s.close()
+            return port
+        except OSError:
+            continue
+    return None
+
+
+# ------------------------------------------------------------------ server --
+class ShareState:
+    def __init__(self):
+        self.files = []          # daftar path absolut
+        self.token = ""
+        self.port = 0
+        self.ip = ""
+        self.downloads = 0
+        self.bytes_sent = 0
+        self.started = 0.0
+        self.timeout_min = DEFAULT_TIMEOUT_MIN
+        self.lock = threading.Lock()
+
+    @property
+    def base_url(self):
+        return f"http://{self.ip}:{self.port}/{self.token}"
+
+    def expired(self):
+        return (time.time() - self.started) > self.timeout_min * 60
+
+
+STATE = ShareState()
+
+
+class Handler(http.server.BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
+    def log_message(self, fmt, *args):        # jangan mengotori stdout
+        pass
+
+    def _deny(self, code=404):
+        body = b"<!doctype html><meta charset=utf-8><h1>404</h1>"
+        self.send_response(code)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self):                          # noqa: N802
+        path = urllib.parse.unquote(self.path)
+        parts = [p for p in path.split("/") if p]
+
+        # Setiap permintaan harus membawa token acak sesi ini.
+        if not parts or not secrets.compare_digest(parts[0], STATE.token):
+            return self._deny()
+        if STATE.expired():
+            return self._deny(410)
+
+        if len(parts) == 1:
+            return self._index()
+
+        try:
+            idx = int(parts[1])
+            fpath = STATE.files[idx]
+        except (ValueError, IndexError):
+            return self._deny()
+        return self._send_file(fpath)
+
+    # ---------------------------------------------------------------- index --
+    def _index(self):
+        rows = []
+        for i, f in enumerate(STATE.files):
+            try:
+                size = os.path.getsize(f)
+            except OSError:
+                size = 0
+            rows.append(
+                f'<li><a href="/{STATE.token}/{i}" download>'
+                f'{html.escape(os.path.basename(f))}</a>'
+                f'<span>{human(size)}</span></li>'
+            )
+        body = f"""<!doctype html><html lang="id"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Ghostlink</title><style>
+*{{box-sizing:border-box}}
+body{{margin:0;background:#12141c;color:#e8eaf0;
+ font:16px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;
+ display:flex;min-height:100vh;align-items:center;justify-content:center;padding:24px}}
+.card{{background:#1b1f2a;border:1px solid #2b3040;border-radius:16px;
+ padding:28px;max-width:520px;width:100%}}
+h1{{margin:0 0 4px;font-size:22px;letter-spacing:-.02em}}
+p.sub{{margin:0 0 20px;color:#98a0b3;font-size:14px}}
+ul{{list-style:none;margin:0;padding:0}}
+li{{display:flex;justify-content:space-between;align-items:center;gap:14px;
+ padding:14px 16px;background:#232838;border-radius:10px;margin-bottom:10px}}
+a{{color:#7cc4ff;text-decoration:none;font-weight:600;word-break:break-all}}
+a:hover{{text-decoration:underline}}
+span{{color:#98a0b3;font-size:13px;white-space:nowrap}}
+footer{{margin-top:18px;color:#6c7488;font-size:12px;text-align:center}}
+</style></head><body><div class="card">
+<h1>Ghostlink</h1>
+<p class="sub">Dikirim langsung dari perangkat pengirim lewat jaringan lokal.
+Tidak memakai kuota internet.</p>
+<ul>{''.join(rows)}</ul>
+<footer>Shellwood-Research &middot; tautan ini berhenti otomatis</footer>
+</div></body></html>"""
+        data = body.encode("utf-8")
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    # ----------------------------------------------------------- kirim file --
+    def _send_file(self, fpath):
+        try:
+            size = os.path.getsize(fpath)
+            fh = open(fpath, "rb")
+        except OSError:
+            return self._deny()
+
+        ctype = mimetypes.guess_type(fpath)[0] or "application/octet-stream"
+        name = os.path.basename(fpath)
+
+        # Dukung Range agar unduhan besar bisa dilanjutkan bila terputus.
+        start, end = 0, size - 1
+        rng = self.headers.get("Range")
+        partial = False
+        if rng and rng.startswith("bytes="):
+            try:
+                s, _, e = rng[6:].partition("-")
+                start = int(s) if s else 0
+                end = int(e) if e else size - 1
+                end = min(end, size - 1)
+                if start <= end:
+                    partial = True
+            except ValueError:
+                partial = False
+
+        length = end - start + 1
+        self.send_response(206 if partial else 200)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(length))
+        self.send_header("Accept-Ranges", "bytes")
+        self.send_header("Content-Disposition",
+                         f'attachment; filename="{urllib.parse.quote(name)}"')
+        if partial:
+            self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
+        self.end_headers()
+
+        sent = 0
+        try:
+            fh.seek(start)
+            remaining = length
+            while remaining > 0:
+                chunk = fh.read(min(256 * 1024, remaining))
+                if not chunk:
+                    break
+                self.wfile.write(chunk)
+                remaining -= len(chunk)
+                sent += len(chunk)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+        finally:
+            fh.close()
+
+        with STATE.lock:
+            STATE.bytes_sent += sent
+            if sent >= length:
+                STATE.downloads += 1
+
+
+class Server(socketserver.ThreadingMixIn, http.server.HTTPServer):
+    daemon_threads = True
+    allow_reuse_address = True
+
+
+def human(n):
+    for unit in ("B", "KB", "MB", "GB"):
+        if n < 1024 or unit == "GB":
+            return f"{n:.0f} {unit}" if unit == "B" else f"{n:.1f} {unit}"
+        n /= 1024
+    return f"{n:.1f} GB"
+
+
+# --------------------------------------------------------------------- GUI ---
+class Ghostlink(Gtk.Window):
+    def __init__(self, initial_files=None):
+        super().__init__(title=APP_NAME)
+        self.set_default_size(460, 560)
+        self.set_icon_name("network-transmit-receive")
+        self.httpd = None
+        self.thread = None
+
+        outer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+        self.add(outer)
+
+        hb = Gtk.HeaderBar(show_close_button=True)
+        hb.props.title = APP_NAME
+        hb.props.subtitle = "Kirim berkas lewat jaringan lokal"
+        self.set_titlebar(hb)
+        self.stop_btn = Gtk.Button(label="Berhenti")
+        self.stop_btn.connect("clicked", lambda _b: self.stop_share())
+        self.stop_btn.set_sensitive(False)
+        hb.pack_end(self.stop_btn)
+
+        self.stack = Gtk.Stack()
+        self.stack.set_transition_type(Gtk.StackTransitionType.CROSSFADE)
+        outer.pack_start(self.stack, True, True, 0)
+
+        self.stack.add_named(self._build_drop_page(), "drop")
+        self.stack.add_named(self._build_share_page(), "share")
+        self.stack.set_visible_child_name("drop")
+
+        self.status = Gtk.Label(xalign=0.5)
+        self.status.set_margin_bottom(10)
+        outer.pack_start(self.status, False, False, 0)
+
+        # Seret-lepas dari Thunar atau desktop
+        self.drag_dest_set(Gtk.DestDefaults.ALL, [], Gdk.DragAction.COPY)
+        self.drag_dest_add_uri_targets()
+        self.connect("drag-data-received", self.on_drop)
+        self.connect("destroy", self.on_destroy)
+
+        if initial_files:
+            GLib.idle_add(self.start_share, initial_files)
+
+    # ------------------------------------------------------------ halaman ---
+    def _build_drop_page(self):
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14)
+        box.set_valign(Gtk.Align.CENTER)
+        box.set_margin_start(28); box.set_margin_end(28)
+
+        icon = Gtk.Image.new_from_icon_name("insert-object", Gtk.IconSize.DIALOG)
+        icon.set_pixel_size(84)
+        box.pack_start(icon, False, False, 0)
+
+        t = Gtk.Label()
+        t.set_markup("<span size='x-large' weight='bold'>Seret berkas ke sini</span>")
+        box.pack_start(t, False, False, 0)
+
+        d = Gtk.Label(wrap=True, justify=Gtk.Justification.CENTER)
+        d.set_markup(
+            "<span foreground='#8b93a7'>Sebuah QR code akan muncul.\n"
+            "Pindai dengan kamera HP, dan berkasnya langsung terunduh\n"
+            "lewat Wi-Fi yang sama — tanpa kuota internet.</span>")
+        box.pack_start(d, False, False, 0)
+
+        btn = Gtk.Button(label="Pilih berkas…")
+        btn.set_halign(Gtk.Align.CENTER)
+        btn.connect("clicked", self.on_pick)
+        box.pack_start(btn, False, False, 8)
+        return box
+
+    def _build_share_page(self):
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        box.set_margin_top(18); box.set_margin_bottom(8)
+        box.set_margin_start(22); box.set_margin_end(22)
+
+        self.qr_image = Gtk.Image()
+        box.pack_start(self.qr_image, False, False, 0)
+
+        self.url_label = Gtk.Label(selectable=True)
+        self.url_label.set_line_wrap(True)
+        self.url_label.set_justify(Gtk.Justification.CENTER)
+        box.pack_start(self.url_label, False, False, 0)
+
+        self.files_label = Gtk.Label(xalign=0.5, wrap=True)
+        box.pack_start(self.files_label, False, False, 0)
+
+        self.stats_label = Gtk.Label(xalign=0.5)
+        box.pack_start(self.stats_label, False, False, 0)
+        return box
+
+    # -------------------------------------------------------------- aksi ----
+    def on_pick(self, _btn):
+        d = Gtk.FileChooserDialog(title="Pilih berkas untuk dikirim", parent=self,
+                                  action=Gtk.FileChooserAction.OPEN)
+        d.add_buttons(Gtk.STOCK_CANCEL, Gtk.ResponseType.CANCEL,
+                      Gtk.STOCK_OPEN, Gtk.ResponseType.OK)
+        d.set_select_multiple(True)
+        if d.run() == Gtk.ResponseType.OK:
+            files = d.get_filenames()
+            d.destroy()
+            self.start_share(files)
+        else:
+            d.destroy()
+
+    def on_drop(self, _w, _ctx, _x, _y, data, _info, _time):
+        files = []
+        for uri in data.get_uris():
+            p = urllib.parse.unquote(urllib.parse.urlparse(uri).path)
+            if os.path.isfile(p):
+                files.append(p)
+        if files:
+            self.start_share(files)
+        else:
+            self.set_status("Hanya berkas yang bisa dikirim (folder belum didukung).")
+
+    def set_status(self, text):
+        self.status.set_markup(f"<span size='small' foreground='#8b93a7'>{html.escape(text)}</span>")
+
+    # ------------------------------------------------------------- berbagi ---
+    def start_share(self, files):
+        self.stop_share(silent=True)
+
+        ip = local_ip()
+        if not ip:
+            self.set_status("Tidak ada jaringan lokal. Hubungkan ke Wi-Fi atau LAN dulu.")
+            return
+        port = free_port()
+        if not port:
+            self.set_status("Tidak ada port bebas.")
+            return
+
+        STATE.files = files
+        STATE.token = secrets.token_urlsafe(9)
+        STATE.ip, STATE.port = ip, port
+        STATE.downloads = 0
+        STATE.bytes_sent = 0
+        STATE.started = time.time()
+
+        try:
+            self.httpd = Server(("0.0.0.0", port), Handler)
+        except OSError as exc:
+            self.set_status(f"Gagal membuka port: {exc}")
+            return
+        self.thread = threading.Thread(target=self.httpd.serve_forever, daemon=True)
+        self.thread.start()
+
+        url = STATE.base_url
+        self.url_label.set_markup(
+            f"<span size='small' foreground='#8b93a7'>Atau ketik alamat ini di browser HP:</span>\n"
+            f"<span font_family='monospace'>{html.escape(url)}</span>")
+
+        total = sum(os.path.getsize(f) for f in files if os.path.exists(f))
+        names = ", ".join(os.path.basename(f) for f in files[:3])
+        if len(files) > 3:
+            names += f" (+{len(files) - 3} lagi)"
+        self.files_label.set_markup(
+            f"<b>{html.escape(names)}</b>\n"
+            f"<span size='small' foreground='#8b93a7'>{len(files)} berkas · {human(total)}</span>")
+
+        self.render_qr(url)
+        self.stack.set_visible_child_name("share")
+        self.stop_btn.set_sensitive(True)
+        self.set_status(f"Aktif. Berhenti otomatis setelah {STATE.timeout_min} menit.")
+        GLib.timeout_add_seconds(1, self.tick)
+
+    def render_qr(self, url):
+        try:
+            import qrcode
+            qr = qrcode.QRCode(box_size=8, border=2,
+                               error_correction=qrcode.constants.ERROR_CORRECT_M)
+            qr.add_data(url)
+            qr.make(fit=True)
+            img = qr.make_image(fill_color="black", back_color="white").convert("RGB")
+            buf = io.BytesIO()
+            img.save(buf, format="PNG")
+            loader = GdkPixbuf.PixbufLoader.new_with_type("png")
+            loader.write(buf.getvalue())
+            loader.close()
+            self.qr_image.set_from_pixbuf(loader.get_pixbuf())
+        except Exception as exc:                          # noqa: BLE001
+            self.qr_image.clear()
+            self.set_status(f"QR tidak bisa dibuat ({exc}); pakai alamat di bawah.")
+
+    def tick(self):
+        if not self.httpd:
+            return False
+        if STATE.expired():
+            self.stop_share()
+            self.set_status("Waktu habis. Tautan sudah ditutup.")
+            return False
+        left = int(STATE.timeout_min * 60 - (time.time() - STATE.started))
+        with STATE.lock:
+            n, sent = STATE.downloads, STATE.bytes_sent
+        self.stats_label.set_markup(
+            f"<span size='small' foreground='#8b93a7'>"
+            f"{n} unduhan selesai · {human(sent)} terkirim · sisa {left // 60}m {left % 60}s"
+            f"</span>")
+        return True
+
+    def stop_share(self, silent=False):
+        if self.httpd:
+            try:
+                self.httpd.shutdown()
+                self.httpd.server_close()
+            except Exception:                             # noqa: BLE001
+                pass
+            self.httpd = None
+        self.stop_btn.set_sensitive(False)
+        self.stack.set_visible_child_name("drop")
+        if not silent:
+            self.set_status("Berbagi dihentikan.")
+
+    def on_destroy(self, _w):
+        self.stop_share(silent=True)
+        Gtk.main_quit()
+
+
+def main():
+    import sys
+    files = [f for f in sys.argv[1:] if os.path.isfile(f)]
+    win = Ghostlink(files)
+    win.show_all()
+    Gtk.main()
+
+
+if __name__ == "__main__":
+    main()

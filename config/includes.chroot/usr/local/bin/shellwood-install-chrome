@@ -1,0 +1,96 @@
+#!/usr/bin/env bash
+# =============================================================================
+#  Pasang Google Chrome resmi
+# =============================================================================
+#  Chrome tidak bisa dibundel di dalam ISO karena dua alasan:
+#    1. Paket .deb resminya hanya didistribusikan dari dl.google.com, yang tidak
+#       dapat dijangkau jaringan tempat ISO ini dibangun.
+#    2. Lisensi Google melarang redistribusi ulang binernya oleh pihak ketiga.
+#
+#  Jadi Chrome dipasang di sini, dari sumber resmi Google, saat pengguna
+#  memintanya dan punya internet. Falkon (mesin Chromium yang sama) sudah
+#  terpasang sehingga browser berbasis Chromium tetap tersedia sejak awal.
+# =============================================================================
+set -uo pipefail
+
+URL="https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb"
+TMP="$(mktemp -d)"
+DEB="$TMP/google-chrome-stable_current_amd64.deb"
+trap 'rm -rf "$TMP"' EXIT
+
+has() { command -v "$1" >/dev/null 2>&1; }
+gui() { has zenity; }
+
+fail() {
+    if gui; then
+        zenity --error --width=460 --title="Pasang Google Chrome" --text="$1" 2>/dev/null
+    fi
+    echo "$1" >&2
+    exit 1
+}
+
+if has google-chrome-stable || has google-chrome; then
+    if gui; then
+        zenity --info --width=420 --title="Google Chrome" \
+          --text="Google Chrome sudah terpasang.\n\nVersi: $(google-chrome-stable --version 2>/dev/null || echo '?')" 2>/dev/null
+    fi
+    exit 0
+fi
+
+# --- cek jaringan dulu, supaya pesannya jelas kalau memang belum ada internet -
+if ! ping -c1 -W3 1.1.1.1 >/dev/null 2>&1 && ! ping -c1 -W3 8.8.8.8 >/dev/null 2>&1; then
+    fail "Belum ada koneksi internet.\n\nHubungkan ke jaringan lebih dulu, lalu jalankan lagi."
+fi
+
+download() {
+    if has curl; then
+        curl -fL --retry 2 --connect-timeout 20 -o "$DEB" "$URL"
+    else
+        wget -q -O "$DEB" "$URL"
+    fi
+}
+
+if gui; then
+    ( download; echo $? > "$TMP/rc" ) |
+      zenity --progress --pulsate --auto-close --no-cancel --width=460 \
+             --title="Google Chrome" --text="Mengunduh Google Chrome dari Google…" 2>/dev/null
+else
+    download; echo $? > "$TMP/rc"
+fi
+
+RC="$(cat "$TMP/rc" 2>/dev/null || echo 1)"
+[ "$RC" = "0" ] && [ -s "$DEB" ] || fail "Gagal mengunduh Google Chrome.\n\nPeriksa koneksi internet lalu coba lagi."
+
+# Pastikan yang terunduh benar-benar paket Debian, bukan halaman kesalahan.
+if ! file -b "$DEB" | grep -qi 'Debian binary package'; then
+    fail "Berkas yang terunduh bukan paket Debian yang sah.\n\nMungkin unduhan terpotong atau diblokir jaringan."
+fi
+
+SIZE="$(du -h "$DEB" | cut -f1)"
+echo "Terunduh: $SIZE"
+
+# apt (bukan dpkg) supaya dependensi ikut diselesaikan otomatis.
+INSTALL="pkexec apt-get install -y $DEB"
+has pkexec || INSTALL="sudo apt-get install -y $DEB"
+
+if gui; then
+    ( $INSTALL >"$TMP/log" 2>&1; echo $? > "$TMP/irc" ) |
+      zenity --progress --pulsate --auto-close --no-cancel --width=460 \
+             --title="Google Chrome" --text="Memasang Google Chrome…" 2>/dev/null
+else
+    $INSTALL >"$TMP/log" 2>&1; echo $? > "$TMP/irc"
+fi
+
+IRC="$(cat "$TMP/irc" 2>/dev/null || echo 1)"
+if [ "$IRC" = "0" ] && command -v google-chrome-stable >/dev/null 2>&1; then
+    VER="$(google-chrome-stable --version 2>/dev/null || echo 'terpasang')"
+    if gui; then
+        zenity --info --width=440 --title="Google Chrome" \
+          --text="<b>Google Chrome berhasil dipasang.</b>\n\n$VER\n\nCari \"Chrome\" di menu aplikasi." 2>/dev/null
+    fi
+    echo "OK: $VER"
+    exit 0
+fi
+
+tail -15 "$TMP/log" >&2 2>/dev/null || true
+fail "Pemasangan gagal.\n\nRincian ada di terminal. Falkon tetap tersedia sebagai browser bermesin Chromium."

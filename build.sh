@@ -15,7 +15,7 @@ set -Eeuo pipefail
 # ---------------------------------------------------------------- identity --
 DISTRO_NAME="Shellwood-Research"
 DISTRO_ID="shellwood"
-DISTRO_VERSION="1.0"
+DISTRO_VERSION="1.1"
 DISTRO_CODENAME="Sequoia"
 BASE_SUITE="noble"
 BASE_MIRROR="${BASE_MIRROR:-https://archive.ubuntu.com/ubuntu/}"
@@ -253,6 +253,16 @@ stage_hooks() {
     mkdir -p "$CHROOT/tmp/assets"
     rsync -a --no-owner --no-group "$ASSETS/" "$CHROOT/tmp/assets/"
   fi
+  # inchroot() runs `env -i`, so hooks inherit nothing. Anything a hook needs to
+  # know about the build has to be handed over as a file. Without this the
+  # branding hook has to hardcode a version string, which then silently drifts
+  # out of step with DISTRO_VERSION at the top of this script.
+  cat > "$CHROOT/tmp/shellwood-build-env" <<EOF
+DISTRO_NAME="${DISTRO_NAME}"
+DISTRO_VERSION="${DISTRO_VERSION}"
+DISTRO_CODENAME="${DISTRO_CODENAME}"
+BASE_SUITE="${BASE_SUITE}"
+EOF
   for h in "$CONFIG"/hooks/post/*.chroot; do
     [ -e "$h" ] || continue
     n="$(basename "$h")"
@@ -373,13 +383,21 @@ EOF
 
   # --- cleanup --------------------------------------------------------------
   say "  cleaning caches"
-  inchroot apt-get autoremove -y -qq >/dev/null 2>&1 || true
+  # NOT `apt-get autoremove`. Nothing in this image is safe to autoremove: the
+  # package set is itemised rather than pulled in by metapackages, so apt sees
+  # most of the desktop as an orphaned dependency. An earlier build silently
+  # lost xfce4-session and x11-xserver-utils to exactly this line. Unwanted
+  # packages are removed by name in hooks/post/090-cleanup.chroot instead.
   inchroot apt-get clean
   rm -f  "$CHROOT/usr/sbin/policy-rc.d"
   rm -rf "$CHROOT"/tmp/* "$CHROOT"/var/lib/apt/lists/* "$CHROOT"/var/cache/apt/archives/*.deb
   rm -rf "$CHROOT"/var/log/* "$CHROOT"/root/.cache "$CHROOT"/root/.bash_history
   : > "$CHROOT/etc/machine-id"
   rm -f "$CHROOT"/etc/ssh/ssh_host_* 2>/dev/null || true
+
+  # Verify once more *after* the cleanup. The first call proves the build
+  # installed what was asked for; this one proves the cleanup did not undo it.
+  verify_manifest
 
   umount_pseudo
   mark_stage finalize
@@ -445,11 +463,20 @@ stage_squash() {
     -e tmp/assets tmp/hook.sh boot/vmlinuz* boot/initrd.img* 2>&1 | tail -4
 
   # Fail loudly rather than shipping an unbootable image again.
+  #
+  # List ONCE into a file instead of piping into `grep -q` per directory.
+  # `grep -q` exits the moment it matches, which sends SIGPIPE to unsquashfs;
+  # under `set -o pipefail` that makes the whole pipeline non-zero and the
+  # check fails even though the directory is present. It is timing-dependent,
+  # so it passes on some runs and not others -- the worst kind of test.
+  local sqlist; sqlist="$(mktemp)"
+  unsquashfs -l "$ISOROOT/casper/filesystem.squashfs" > "$sqlist" 2>/dev/null || true
   for d in proc sys dev run; do
-    unsquashfs -l "$ISOROOT/casper/filesystem.squashfs" 2>/dev/null \
-      | grep -qx "squashfs-root/$d" || die "/$d is missing from the squashfs -- image would not boot"
+    grep -qx "squashfs-root/$d" "$sqlist" \
+      || { rm -f "$sqlist"; die "/$d is missing from the squashfs -- image would not boot"; }
   done
-  ok "  mount points /proc /sys /dev /run present in image"
+  ok "  mount points /proc /sys /dev /run present ($(wc -l < "$sqlist") entries)"
+  rm -f "$sqlist"
 
   printf '%s' "$(du -sx --block-size=1 "$CHROOT" | cut -f1)" > "$ISOROOT/casper/filesystem.size"
 

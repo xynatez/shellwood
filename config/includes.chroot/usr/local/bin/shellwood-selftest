@@ -503,17 +503,128 @@ has ubuntu-drivers && ok D01 "Driver detection tool installed" "ubuntu-drivers-c
                    || bad D01 "Driver detection tool installed" ""
 [ -x /usr/libexec/shellwood/driver-manager ] && ok D02 "Driver manager installed" "" \
                                              || bad D02 "Driver manager installed" ""
-if /usr/libexec/shellwood/driver-manager --detect >/tmp/drv.txt 2>&1; then
-  ok D03 "Driver detection runs" "$(grep -c . /tmp/drv.txt) lines of hardware report"
+# A fixed path under /tmp is wrong here: the boot harness runs this once as
+# root and again as the desktop user, and the second run cannot overwrite a
+# root-owned /tmp/drv.txt, so the redirect fails and D03 warns for a reason
+# that has nothing to do with driver detection.
+DRVOUT="$(mktemp -t shellwood-drv.XXXXXX 2>/dev/null || echo "/tmp/drv.$$.txt")"
+if /usr/libexec/shellwood/driver-manager --detect >"$DRVOUT" 2>&1; then
+  ok D03 "Driver detection runs" "$(grep -c . "$DRVOUT") lines of hardware report"
 else
-  warn D03 "Driver detection runs" "exited non-zero"
+  warn D03 "Driver detection runs" "exited non-zero: $(head -1 "$DRVOUT" 2>/dev/null)"
 fi
+rm -f "$DRVOUT"
 [ -f /etc/xdg/autostart/shellwood-welcome.desktop ] \
   && ok D04 "First-boot wizard autostarts" "offers drivers, Bottles, snapshot" \
   || bad D04 "First-boot wizard autostarts" ""
 systemctl is-enabled shellwood-firstboot.service >/dev/null 2>&1 \
   && ok D05 "First-boot system agent enabled" "" \
   || warn D05 "First-boot system agent enabled" "$(systemctl is-enabled shellwood-firstboot.service 2>&1 | head -1)"
+
+# =============================================================================
+sect "9. Networking"
+# =============================================================================
+# Only *.conf is read by NetworkManager; scanning whole directories would also
+# pick up backups and stale copies and report a rule that is not in effect.
+UNMANAGED="$(grep -hs '^unmanaged-devices=' /usr/lib/NetworkManager/conf.d/*.conf \
+             /etc/NetworkManager/conf.d/*.conf 2>/dev/null | tail -1)"
+case "$UNMANAGED" in
+  *'*,except'*) bad N01 "NetworkManager manages ethernet" "$UNMANAGED -- ethernet is ignored" ;;
+  *)            ok  N01 "NetworkManager manages ethernet" "effective rule: '${UNMANAGED:-none}'" ;;
+esac
+
+DNSMODE="$(grep -hs '^dns=' /usr/lib/NetworkManager/conf.d/*.conf \
+           /etc/NetworkManager/conf.d/*.conf /etc/NetworkManager/NetworkManager.conf \
+           2>/dev/null | tail -1 | cut -d= -f2)"
+if [ "$DNSMODE" = "systemd-resolved" ] && ! has resolvectl; then
+  bad N02 "DNS backend is available" "dns=systemd-resolved but systemd-resolved is not installed"
+else
+  ok N02 "DNS backend is available" "dns=${DNSMODE:-default}"
+fi
+
+has nmcli && ok N03 "NetworkManager installed" "$(nmcli --version 2>/dev/null | head -1)" \
+          || bad N03 "NetworkManager installed" ""
+[ -f /etc/xdg/autostart/nm-applet.desktop ] \
+  && ok N04 "Network indicator autostarts" "nm-applet in the top panel tray" \
+  || bad N04 "Network indicator autostarts" ""
+
+if [ "$MODE" != "--offline" ] && has nmcli; then
+  DEVS="$(nmcli -t -f DEVICE,TYPE,STATE device 2>/dev/null | grep -v ':loopback:' | head -4 | tr '\n' ' ')"
+  case "$DEVS" in
+    *unmanaged*) bad N05 "Network devices are managed" "$DEVS" ;;
+    "")          warn N05 "Network devices are managed" "no devices reported" ;;
+    *)           ok   N05 "Network devices are managed" "$DEVS" ;;
+  esac
+else
+  skip N05 "Network devices are managed" "requires a running system"
+fi
+
+# =============================================================================
+sect "10. Fitur Shellwood tambahan"
+# =============================================================================
+# --- animasi boot ---
+# Yang menentukan tema mana yang dipakai saat boot adalah ke mana
+# /usr/share/plymouth/themes/default.plymouth menunjuk, bukan keluaran
+# plymouth-set-default-theme (yang diam saja bila plymouthd.conf tanpa Theme=).
+PLY_LINK="$(readlink -f /usr/share/plymouth/themes/default.plymouth 2>/dev/null || echo '')"
+PLY_CONF="$(sed -n 's/^Theme=//p' /etc/plymouth/plymouthd.conf 2>/dev/null | head -1)"
+PLY_THEME=""
+case "$PLY_LINK" in */shellwood/shellwood.plymouth) PLY_THEME=shellwood ;; esac
+[ -z "$PLY_THEME" ] && PLY_THEME="$PLY_CONF"
+NFRAMES="$(ls /usr/share/plymouth/themes/shellwood/anim-*.png 2>/dev/null | wc -l)"
+if [ "$PLY_THEME" = "shellwood" ] && [ "$NFRAMES" -ge 30 ]; then
+  ok X01 "Animasi boot Shellwood aktif" "tema=$PLY_THEME, $NFRAMES frame, conf=${PLY_CONF:-tidak diset}"
+else
+  bad X01 "Animasi boot Shellwood aktif" "tema='$PLY_THEME' link='$PLY_LINK' frame=$NFRAMES"
+fi
+
+# --- wallpaper ---
+WP="$(xfconf_get "$CFG/xfce4-desktop.xml" last-image)"
+if [ -f "$WP" ]; then
+  ok X02 "Wallpaper default ada" "$(basename "$WP") ($(du -h "$WP" | cut -f1))"
+else
+  bad X02 "Wallpaper default ada" "menunjuk ke '$WP' yang tidak ada"
+fi
+
+# --- Bluetooth ---
+has bluetoothctl && ok X03 "Bluetooth terpasang" "$(bluetoothctl --version 2>/dev/null)" \
+                 || bad X03 "Bluetooth terpasang" ""
+has blueman-manager && ok X04 "Manajer Bluetooth grafis" "blueman" \
+                    || bad X04 "Manajer Bluetooth grafis" ""
+
+# --- browser ---
+has falkon && ok X05 "Browser bermesin Chromium" "falkon (QtWebEngine)" \
+           || bad X05 "Browser bermesin Chromium" ""
+[ -x /usr/local/bin/shellwood-install-chrome ] \
+  && ok X06 "Pemasang Google Chrome tersedia" "satu klik, dari sumber resmi Google" \
+  || bad X06 "Pemasang Google Chrome tersedia" ""
+
+# --- daftar aplikasi ---
+[ -x /usr/local/bin/shellwood-apps ] \
+  && ok X07 "Menu daftar aplikasi terpasang" "shellwood-apps" \
+  || bad X07 "Menu daftar aplikasi terpasang" ""
+python3 -c "import ast;ast.parse(open('/usr/local/bin/shellwood-apps').read())" 2>/dev/null \
+  && ok X08 "Daftar aplikasi ter-compile" "" || bad X08 "Daftar aplikasi ter-compile" ""
+
+# --- Ghostlink ---
+[ -x /usr/local/bin/shellwood-ghostlink ] \
+  && ok X09 "Ghostlink terpasang" "transfer P2P jaringan lokal" \
+  || bad X09 "Ghostlink terpasang" ""
+python3 -c "import ast;ast.parse(open('/usr/local/bin/shellwood-ghostlink').read())" 2>/dev/null \
+  && ok X10 "Ghostlink ter-compile" "" || bad X10 "Ghostlink ter-compile" ""
+python3 -c "import qrcode" 2>/dev/null && ok X11 "Pustaka QR code ada" "python3-qrcode" \
+                                       || bad X11 "Pustaka QR code ada" ""
+grep -q 'ghostlink.dockitem' /etc/skel/.config/plank/dock1/settings 2>/dev/null \
+  && ok X12 "Ghostlink ada di dock" "ujung kanan dock Plank" \
+  || bad X12 "Ghostlink ada di dock" ""
+
+# --- resolusi layar ---
+has xfce4-display-settings && ok X13 "Pengaturan tampilan XFCE ada" "" \
+                           || bad X13 "Pengaturan tampilan XFCE ada" ""
+has arandr && ok X14 "Alat resolusi cadangan" "arandr" || warn X14 "Alat resolusi cadangan" ""
+
+# --- pemasang .deb grafis ---
+has gdebi && ok X15 "Klik-ganda .deb bisa dipasang" "gdebi" || bad X15 "Klik-ganda .deb bisa dipasang" ""
 
 # =============================================================================
 sect "Summary"
@@ -524,6 +635,13 @@ printf '\n  %sPASS %d%s   %sFAIL %d%s   %sWARN %d%s   %sSKIP %d%s   (of %d check
 
 OUTDIR="${SELFTEST_OUT:-/var/log}"
 mkdir -p "$OUTDIR" 2>/dev/null || OUTDIR=/tmp
+# /var/log exists but is root-only. An unprivileged run must not print
+# "Permission denied" as if the self-test itself had failed -- check first and
+# fall back to somewhere the caller can actually write.
+if ! { : >> "$OUTDIR/shellwood-selftest.txt"; } 2>/dev/null; then
+  OUTDIR="${XDG_CACHE_HOME:-${HOME:-/tmp}/.cache}"
+  mkdir -p "$OUTDIR" 2>/dev/null || OUTDIR=/tmp
+fi
 {
   echo "# shellwood-selftest $(date -Is)"
   echo "# status|id|description|evidence"

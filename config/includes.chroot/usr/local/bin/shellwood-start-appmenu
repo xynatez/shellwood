@@ -1,0 +1,4 @@
+#!/bin/sh
+# Menyalakan registrar menu global bila tersedia.
+command -v appmenu-registrar >/dev/null 2>&1 || exit 0
+exec appmenu-registrar

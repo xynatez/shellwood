@@ -1,0 +1,8 @@
+[Plymouth Theme]
+Name=Shellwood-Research
+Description=Animasi boot resmi Shellwood-Research
+ModuleName=script
+
+[script]
+ImageDir=/usr/share/plymouth/themes/shellwood
+ScriptFile=/usr/share/plymouth/themes/shellwood/shellwood.script

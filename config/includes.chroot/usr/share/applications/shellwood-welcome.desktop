@@ -6,4 +6,4 @@ Exec=shellwood-welcome --force
 TryExec=shellwood-welcome
 Icon=distributor-logo-shellwood
 Terminal=false
-Categories=System;Settings;
+Categories=Settings;

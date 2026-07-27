@@ -23,6 +23,15 @@ rsync
 cron
 # Driver management
 ubuntu-drivers-common
+# Dependensi yang diminta .deb resmi Google Chrome / Brave / Edge. Tanpa ini
+# `dpkg -i google-chrome*.deb` berhenti dengan dependensi tak terpenuhi. Paketnya
+# kecil dan juga berguna untuk kunci keamanan U2F/FIDO pada umumnya.
+libu2f-udev
+# Penangan grafis untuk berkas .deb. Tanpa ini, klik-ganda pada sebuah .deb di
+# Thunar tidak melakukan apa pun -- pengguna yang baru pindah dari Windows wajar
+# mengira berkas itu rusak, padahal sistemnya saja yang tidak punya pemasangnya.
+gdebi
+
 # Web browser.
 # NOTE: Ubuntu's `firefox` and `chromium-browser` packages in noble are snap
 # transitional stubs that pull in snapd -- unacceptable for a lightweight live

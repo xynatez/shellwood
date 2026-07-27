@@ -1,0 +1,27 @@
+# Shellwood-Research :: 70 - Integrasi mesin virtual (VM guest tools)
+#
+# Tanpa paket-paket ini sebuah image terasa rusak justru di tempat orang
+# pertama kali mencobanya: tidak ada salin-tempel antara host dan guest, tidak
+# ada seret-dan-lepas, penunjuk tetikus tersendat, dan resolusi layar tidak
+# ikut berubah saat jendela VM diubah ukurannya. VMware juga akan terus
+# menampilkan ajakan "Install VMware Tools".
+#
+# Semuanya kecil dan hanya aktif pada hypervisor yang sesuai, jadi memasang
+# ketiganya sekaligus tidak merugikan mesin fisik.
+
+# --- VMware Workstation / Player / ESXi -------------------------------------
+open-vm-tools
+open-vm-tools-desktop
+
+# --- Oracle VirtualBox -------------------------------------------------------
+virtualbox-guest-utils
+virtualbox-guest-x11
+
+# --- QEMU / KVM / libvirt ----------------------------------------------------
+# spice-vdagent memberi salin-tempel dan resize otomatis pada tampilan SPICE.
+spice-vdagent
+qemu-guest-agent
+
+# --- Driver tampilan untuk hypervisor umum ----------------------------------
+xserver-xorg-video-vmware
+xserver-xorg-video-qxl
